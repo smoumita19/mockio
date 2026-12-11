@@ -304,9 +304,31 @@ async function main() {
   ok(tr.sessions.some((x: any) => x.delivery !== undefined && x.wpm !== undefined), 'delivery score and pace included for recorded sessions');
   ok(tr.skills.length > 0 && tr.skills.every((k: any) => k.attempts.every((a: any) => a.met <= a.total)), `${tr.skills.length} rubric skills tracked`);
 
-  // 16. Optional: one real Claude-backed drill.
+  // 16. Feedback explains how to improve; retry the same question.
+  console.log('\n16. Feedback has model answers and fix-it steps; a question can be retried with before/after');
+  const fq = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock' });
+  const fqid = fq.session.plan[0];
+  let fv = await call('POST', `/api/sessions/${fq.session.id}/answer`, { text: 'Could you be more specific about the requirement?' });
+  ok(!fv.session.feedback, 'clarifying question accepted mid-round');
+  const fEnd = await completeRound(fq.session.id, () => 'It depends, I would look into it.');
+  const ff = fEnd.session.feedback;
+  ok(ff.perQuestion.every((q: any) => q.modelAnswer && q.modelAnswerSource), `every question has a model answer (${ff.perQuestion[0].modelAnswerSource})`);
+  ok(ff.improvements.length > 0 && ff.improvements.every((i: any) => i.steps?.length > 0), 'every improvement has concrete steps');
+  ok(ff.nextActions?.length > 0, `next-session actions: ${ff.nextActions?.length}`);
+  ok(!ff.pacing.some((p: string) => /^A 8-word answer was too thin/.test(p)), 'the 8-word clarifying question is not flagged as a thin answer');
+  const closing = fEnd.session.turns.filter((t: any) => t.who === 'interviewer' && t.kind === 'info' && !/end of the round/i.test(t.text));
+  ok(closing.length > 0 && !/Good questions to think about/.test(closing[0].text), `closing question gets a real reply: "${closing[0]?.text.slice(0, 80)}"`);
+  const rt = await call('POST', `/api/sessions/${fq.session.id}/retry`, { questionId: fqid });
+  ok(rt.session.plan.length === 1 && rt.session.plan[0] === fqid && rt.session.retryOf?.sessionId === fq.session.id && rt.session.mode === 'mock', 'retry starts the same question, mock rules, linked to the original');
+  const rtEnd = await completeRound(rt.session.id, (v) => strongAnswer(v.questions[0].skills));
+  const metOf = (x: any) => x.session.feedback.perQuestion[0].points.filter((p: any) => p.met).length;
+  ok(metOf(rtEnd) >= metOf(fEnd), `retry with a stronger answer meets more rubric points (${metOf(fEnd)} → ${metOf(rtEnd)})`);
+  const badRetry = await fetch(BASE + `/api/sessions/${fq.session.id}/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ questionId: 'not-in-session' }) });
+  ok(badRetry.status === 400, 'retry refuses a question that was not in the session');
+
+  // 17. Optional: one real Claude-backed drill.
   if (process.env.E2E_AI) {
-    console.log('\n16. Claude-backed drill (uses your Claude plan)');
+    console.log('\n17. Claude-backed drill (uses your Claude plan)');
     await call('PUT', '/api/settings', { forceDemo: false });
     const a = await call('POST', '/api/sessions', { role: 'fde', round: 'technical', format: 'drill', mode: 'mock' });
     ok(!a.session.demo, 'session is AI-backed');
@@ -317,7 +339,7 @@ async function main() {
     const aEnd = await completeRound(a.session.id, () => 'I would validate the token issuer, audience and expiry, and map app roles to RBAC permissions.', 6);
     ok(aEnd.session.feedback.source === 'ai', `graded by Claude: ${aEnd.session.feedback.signal} — ${aEnd.session.feedback.summary}`);
 
-    console.log('\n17. Fresh questions from a web search (uses your Claude plan)');
+    console.log('\n18. Fresh questions from a web search (uses your Claude plan)');
     const f = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock', fresh: true, company: 'Stripe' });
     const g = f.current?.generated;
     ok(f.session.fresh && g && f.session.plan[0].startsWith('g'), `generated: "${f.current?.prompt.slice(0, 100)}" — ${g?.basis} (${g?.urls.length} source(s))`);
@@ -326,7 +348,7 @@ async function main() {
     await call('DELETE', `/api/sessions/${f.session.id}`);
 
     if (process.env.E2E_AI_CODING) {
-      console.log('\n18. Generated coding problem validated against a reference solution');
+      console.log('\n19. Generated coding problem validated against a reference solution');
       const r = await call('POST', '/api/questions/generate', { role: 'sde2', round: 'coding', count: 1, web: false });
       const q = (await call('GET', '/api/questions/generated')).find((x: any) => x.id === r.ids[0]);
       ok(q?.generated?.validated?.length > 0, `"${q?.prompt.slice(0, 80)}" — tested in ${q?.generated?.validated?.join(', ')}`);

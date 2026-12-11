@@ -251,6 +251,7 @@ export default function Room({ id }: { id: string }) {
         <span className="muted">{ROLE_LABELS[s.role]}</span>
         <span className={`badge ${s.mode === 'mock' ? 'accent' : 'info'}`}>{s.mode === 'mock' ? 'Mock' : 'Coaching'}</span>
         {s.isRetest && <span className="badge warn">Fresh retest — no hints</span>}
+        {s.retryOf && <span className="badge info">Retry of an earlier answer</span>}
         {s.format === 'drill' && !s.isRetest && <span className="badge">15-min drill</span>}
         {s.demo && <span className="badge warn">Demo interviewer</span>}
         {s.fresh && <span className="badge info" title="Questions generated for this session">Fresh questions</span>}

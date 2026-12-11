@@ -173,10 +173,23 @@ export interface PointResult {
   evidence: string;
 }
 
+export interface ModelFollowup {
+  question: string;
+  answer: string;
+}
+
 export interface QuestionResult {
   questionId: string;
   prompt: string;
   points: PointResult[];
+  /** One sentence on what the candidate did well on this question. */
+  wentWell?: string;
+  /** A strong answer as the candidate would say it aloud. */
+  modelAnswer?: string;
+  /** 'ai' = written for this session; 'outline' = the bank's reference outline (demo mode). */
+  modelAnswerSource?: 'ai' | 'outline';
+  /** Strong answers to each follow-up the interviewer actually asked. */
+  followupAnswers?: ModelFollowup[];
 }
 
 export interface ScoreDim {
@@ -191,6 +204,10 @@ export interface Improvement {
   missing: string;
   quote: string;
   drill: string;
+  /** Concrete, ordered steps to close the gap. */
+  steps?: string[];
+  /** Exactly how the missing part could be said. */
+  example?: string;
 }
 
 export interface Feedback {
@@ -213,6 +230,8 @@ export interface Feedback {
     reason: string;
   };
   createdProgressIds: string[];
+  /** Up to three specific things to do differently next session. */
+  nextActions?: string[];
   delivery?: Delivery;
   partial?: { answered: number; total: number };
 }
@@ -230,6 +249,8 @@ export interface Session {
   targetSkill?: string;
   progressItemId?: string;
   isRetest?: boolean;
+  /** Immediate retry of one question from an earlier session. */
+  retryOf?: { sessionId: string; questionId: string };
   profileId?: string;
   company?: string;
   /** Questions were generated for this session (web search / JD) rather than drawn from the bank. */

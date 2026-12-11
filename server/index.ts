@@ -113,6 +113,20 @@ app.post('/api/sessions/:id/next', wrap((req) => decorate(nextQuestion(req.param
 app.post('/api/sessions/:id/hint', wrap(async (req) => decorate(await requestHint(req.params.id as string))));
 app.post('/api/sessions/:id/artifacts', wrap((req) => ({ ok: true, artifacts: updateArtifacts(req.params.id as string, req.body).artifacts })));
 app.post('/api/sessions/:id/end', wrap(async (req) => decorate(await endSession(req.params.id as string))));
+/** Retry one question from a completed session right away, mock rules, same style. */
+app.post('/api/sessions/:id/retry', wrap(async (req) => {
+  const orig = store.get<Session>('sessions', req.params.id as string);
+  if (!orig) throw new Error('Session not found');
+  const questionId = String(req.body.questionId || '');
+  if (!orig.plan.includes(questionId) || !getQuestion(questionId)) throw new Error('That question is not part of this session');
+  const s = await startSession({
+    role: orig.role, round: orig.round, format: 'drill', mode: 'mock', jd: orig.jd, interviewDate: orig.interviewDate,
+    ...startExtras({ profileId: orig.profileId || 'general', company: orig.company || '', fresh: false, language: orig.artifacts.language }),
+    plan: [questionId],
+    retryOf: { sessionId: orig.id, questionId },
+  });
+  return decorate(s);
+}));
 app.post('/api/sessions/:id/regrade', wrap(async (req) => decorate(await regradeSession(req.params.id as string))));
 
 // ── Recordings ─────────────────────────────────────────────────────────

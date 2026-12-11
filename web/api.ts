@@ -110,6 +110,7 @@ export const api = {
   hint: (id: string) => req<SessionView>('POST', `/api/sessions/${id}/hint`),
   artifacts: (id: string, a: Partial<Session['artifacts']>) => req<{ ok: boolean }>('POST', `/api/sessions/${id}/artifacts`, a),
   end: (id: string) => req<SessionView>('POST', `/api/sessions/${id}/end`),
+  retry: (id: string, questionId: string) => req<SessionView>('POST', `/api/sessions/${id}/retry`, { questionId }),
   regrade: (id: string) => req<SessionView>('POST', `/api/sessions/${id}/regrade`),
   uploadAudio: async (id: string, wav: Blob) => {
     const r = await fetch(`/api/sessions/${id}/audio`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });

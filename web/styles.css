@@ -210,3 +210,14 @@ details > summary { cursor: pointer; color: var(--muted); font-weight: 500; }
 .meter-bar { width: 70px; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; display: inline-block; }
 .meter-bar span { display: block; height: 100%; background: var(--series-1); border-radius: 3px; }
 .source-line { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; padding: 0.4rem 0.9rem; border-top: 1px solid var(--border); }
+
+/* ── Feedback ───────────────────────────────────────────── */
+.next-actions ol, .steps { margin: 0.3rem 0 0.5rem; padding-left: 1.3rem; }
+.next-actions li, .steps li { margin: 0.25rem 0; }
+.say-it { border-left: 3px solid var(--good); background: var(--good-soft); padding: 0.5rem 0.75rem; border-radius: 6px; }
+.qblock { padding: 0.8rem 0; border-top: 1px solid var(--border); }
+.qblock:first-of-type { border-top: 0; padding-top: 0.2rem; }
+.went-well { margin: 0.4rem 0 0; color: var(--good); }
+.model { margin-top: 0.5rem; }
+.model summary { cursor: pointer; font-weight: 600; }
+.model-body { margin-top: 0.45rem; padding: 0.6rem 0.8rem; background: var(--surface-2); border-radius: 8px; white-space: pre-wrap; line-height: 1.5; }

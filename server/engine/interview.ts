@@ -177,6 +177,9 @@ export interface StartOpts {
   /** Generate new questions (web search / JD) instead of drawing from the bank. */
   fresh?: boolean;
   language?: Language;
+  /** Use exactly these questions (immediate retry). */
+  plan?: string[];
+  retryOf?: { sessionId: string; questionId: string };
 }
 
 /** Pick the coding language for a problem: the requested one if offered, else the first available. */
@@ -194,7 +197,7 @@ export async function startSession(o: StartOpts): Promise<Session> {
   const settings = getSettings();
   const item = o.progressItemId ? store.get<ProgressItem>('progress', o.progressItemId) : undefined;
   const exclude = item ? item.usedQuestionIds : [];
-  let plan = selectPlan({
+  let plan = o.plan?.length ? o.plan : selectPlan({
     role: o.role,
     round: o.round,
     format: o.format,
@@ -210,7 +213,7 @@ export async function startSession(o: StartOpts): Promise<Session> {
   const ai = aiStatus().active === 'ai';
   let freshNote = '';
   let fresh = false;
-  if (ai && GENERATABLE.includes(o.round) && (o.fresh || outOfQuestions)) {
+  if (!o.plan?.length && ai && GENERATABLE.includes(o.round) && (o.fresh || outOfQuestions)) {
     try {
       const qs = await generateQuestions({
         role: o.role,
@@ -247,6 +250,7 @@ export async function startSession(o: StartOpts): Promise<Session> {
     targetSkill: o.targetSkill,
     progressItemId: o.progressItemId,
     isRetest: o.isRetest,
+    retryOf: o.retryOf,
     profileId: o.profileId && o.profileId !== 'general' ? o.profileId : undefined,
     company: o.company?.trim() || undefined,
     fresh: fresh || undefined,
@@ -268,7 +272,9 @@ export async function startSession(o: StartOpts): Promise<Session> {
   const q = getQuestion(plan[0])!;
   if (q.problemId) initCode(s, q.problemId, o.language || settings.codeLanguage);
   const intro =
-    o.isRetest
+    o.retryOf
+      ? 'Retry: same question as before. Use the feedback — headline first, then the parts you missed. Mock rules, no hints.'
+      : o.isRetest
       ? `Retest: ${SKILLS[o.targetSkill!]?.label}. This is a fresh question, mock rules — no hints. Take your time.`
       : `${ROUND_LABELS[o.round]} — ${o.format === 'drill' ? '15-minute drill' : `about ${s.durationMin} minutes`}, ${s.mode === 'mock' ? 'mock mode: feedback comes at the end' : 'coaching mode: ask for a hint any time'}.`;
   const style = [s.profileId ? profileFor(s.profileId).label + ' style' : '', s.company ? `targeting ${s.company}` : ''].filter(Boolean).join(', ');
@@ -333,8 +339,33 @@ export async function submitAnswer(
   }
 
   if (s.phase === 'closing') {
-    s.phase = 'wrapup';
-    s.turns.push(turn({ who: 'interviewer', kind: 'info', text: 'Good questions to think about. Thanks — that is the end of the round. Click “End round & get feedback”.' }));
+    const asked = s.turns.filter((t) => t.who === 'candidate' && !t.questionId).length;
+    const persona = s.round === 'customer' ? getQuestion(s.plan[s.plan.length - 1])?.persona : undefined;
+    const { value, source } = await withFallback(
+      s,
+      async () => {
+        const transcript = s.turns
+          .filter((t) => t.who === 'interviewer' || t.who === 'candidate')
+          .slice(-14)
+          .map((t) => `${t.who.toUpperCase()}: ${t.who === 'candidate' ? bestText(t) : t.text}`)
+          .join('\n');
+        const r = await callClaude(
+          system(s),
+          `${context(s)}\n\nRECENT TRANSCRIPT:\n${transcript}\n\nThe interview is over and the candidate is asking you a question: "${text}"\n\nTASK: Answer it the way a thoughtful real interviewer would, in spoken style, max 90 words. If they ask how they did or what to improve, give one or two honest, specific observations from this round (quote them briefly) without a hire verdict, and say detailed feedback follows. If they ask about the company, team or role, answer as a generic interviewer for this kind of role and say plainly that you are a practice interviewer and cannot speak for a real company. Do not invent facts about a real company.${persona ? ` Stay in character as ${persona}.` : ''} JSON: {"text": "..."}`,
+          getSettings().model,
+        );
+        return String(r.text);
+      },
+      () =>
+        /how did i|how was|improve|better|feedback/i.test(text)
+          ? 'Fair question — I would rather not give a verdict here, but the detailed feedback after this round covers exactly that, with what to change.'
+          : 'Good question. In a real interview, use this time to learn about the team, how success is measured and what the first months look like.',
+    );
+    s.turns.push(turn({ who: 'interviewer', kind: 'info', persona, text: value, source }));
+    if (asked >= 2) {
+      s.phase = 'wrapup';
+      s.turns.push(turn({ who: 'system', kind: 'info', text: 'That is the end of the round. Click “End round & get feedback”.' }));
+    } else s.turns.push(turn({ who: 'system', kind: 'info', text: 'Ask another question, or click “End round & get feedback”.' }));
     return save(s);
   }
   if (s.phase !== 'question' || !q) return save(s);
@@ -521,12 +552,14 @@ async function aiGrade(s: Session): Promise<Omit<Feedback, 'createdProgressIds' 
     `FAIRNESS RULES:
 - A short clarifying question before answering (marked [CLARIFYING QUESTION]) is good interview practice. Never call it a thin or weak answer, never advise against asking it, and count it as evidence of clarifying requirements.
 - The interviewer's follow-ups sometimes paraphrase the candidate imperfectly. Judge the candidate ONLY against their own words (prefer the VERBATIM transcript). If the candidate corrects a paraphrase and the correction matches what they actually said, the correction is accurate and must not be counted against them; you may still note if they then did not answer the substance of the follow-up.`,
-    `TASK: Grade the round. Mark a rubric point met ONLY if the candidate's own words or work demonstrate it, and give a short exact quote as evidence (or "Not addressed"). Scores are 1-4 where 4 = strong hire at this level. Choose up to 2 improvements with the biggest impact; each must use one of the rubric skill ids above, quote the candidate, say concretely what was missing, and give a short retry or drill. Be direct and concise. Do not invent anything the candidate did not say.
+    `TASK: Grade the round. Mark a rubric point met ONLY if the candidate's own words or work demonstrate it, and give a short exact quote as evidence (or "Not addressed"). Scores are 1-4 where 4 = strong hire at this level. Choose up to 2 improvements with the biggest impact; each must use one of the rubric skill ids above, quote the candidate, say concretely what was missing, give 2-4 ordered steps to fix it (each starts with a verb and is specific to this question, not generic advice), an example of exactly how the missing part could be said, and a short retry or drill. Then list the top 3 things to do differently next session, each specific enough to check afterwards.
+For EVERY question, also write a model answer: what a strong ${ROLE_LABELS[s.role]} candidate would say aloud, first person, headline first, structured, 120-220 words${s.round === 'coding' ? ' (explain clarifications, approach, why it is correct, complexity, edge cases and testing; no code)' : ''}. Use the candidate's background only where they actually stated it, and write numbers they would need to supply as placeholders like [X ms] instead of inventing metrics. Then write a strong answer (40-100 words) to each follow-up the interviewer actually asked on that question, quoting the follow-up. Be direct and concise. Do not invent anything the candidate did not say.
 JSON:
 {"summary": "<2 sentences>", "signal": "Strong hire|Lean hire|Lean no hire|No hire",
  "technical": {"score": 1, "why": "..."}, "reasoning": {"score": 1, "why": "..."}, "clarity": {"score": 1, "why": "..."},
- "perQuestion": [{"questionId": "...", "points": [{"skill": "...", "met": true, "evidence": "..."}]}],
- "improvements": [{"skill": "...", "questionId": "...", "missing": "...", "quote": "...", "drill": "..."}],
+ "perQuestion": [{"questionId": "...", "points": [{"skill": "...", "met": true, "evidence": "..."}], "wentWell": "<one specific thing they did well, or empty>", "modelAnswer": "...", "followupAnswers": [{"question": "<follow-up as asked>", "answer": "..."}]}],
+ "improvements": [{"skill": "...", "questionId": "...", "missing": "...", "quote": "...", "steps": ["..."], "example": "...", "drill": "..."}],
+ "nextActions": ["...", "...", "..."],
  "interviewerQuestions": "<one sentence on the questions they asked at the end, or empty string if that stage was not reached>"${delivery.length ? `,
  "delivery": {"score": 1, "why": "<how they sounded: pace, fillers, pauses, structure of spoken answers>", "tips": ["<max 2 concrete speaking tips; never discourage clarifying questions>"]}` : ''}}`,
   ]
@@ -536,15 +569,23 @@ JSON:
     'You are a calibrated, strict interview grader. Ground every judgment in quoted evidence from the candidate. Respond with a single JSON object only.',
     prompt,
     getSettings().model,
-    150000,
+    240000,
   );
 
   // Validate and merge with deterministic structure.
   const base = questionResults(s);
   const perQuestion = base.map((bq) => {
     const aq = (r.perQuestion || []).find((x: any) => x.questionId === bq.questionId);
+    const list = (v: any) => (Array.isArray(v) ? v : []);
     return {
       ...bq,
+      wentWell: typeof aq?.wentWell === 'string' && aq.wentWell.trim() ? aq.wentWell.trim() : undefined,
+      modelAnswer: typeof aq?.modelAnswer === 'string' && aq.modelAnswer.trim() ? aq.modelAnswer.trim() : undefined,
+      modelAnswerSource: typeof aq?.modelAnswer === 'string' && aq.modelAnswer.trim() ? ('ai' as const) : undefined,
+      followupAnswers: list(aq?.followupAnswers)
+        .filter((x: any) => x && typeof x.question === 'string' && typeof x.answer === 'string')
+        .slice(0, 6)
+        .map((x: any) => ({ question: x.question.trim(), answer: x.answer.trim() })),
       points: bq.points.map((bp) => {
         const ap = aq?.points?.find((p: any) => p.skill === bp.skill);
         return ap ? { ...bp, met: !!ap.met, evidence: String(ap.evidence || (ap.met ? '' : 'Not addressed.')) } : bp;
@@ -563,6 +604,8 @@ JSON:
       missing: String(i.missing || ''),
       quote: String(i.quote || answersFor(s, i.questionId).join(' ').slice(0, 260) || 'No answer recorded.'),
       drill: String(i.drill || SKILLS[i.skill].drill),
+      steps: (Array.isArray(i.steps) ? i.steps : []).map((x: unknown) => String(x).trim()).filter(Boolean).slice(0, 5),
+      example: typeof i.example === 'string' && i.example.trim() ? i.example.trim() : undefined,
     }));
   return {
     source: 'ai',
@@ -576,6 +619,7 @@ JSON:
     pacing: pacingNotes(s),
     interviewerQuestions: s.reachedClosing && r.interviewerQuestions ? String(r.interviewerQuestions) : undefined,
     helpSummary: helpSummary(s),
+    nextActions: (Array.isArray(r.nextActions) ? r.nextActions : []).map((x: unknown) => String(x).trim()).filter(Boolean).slice(0, 3),
     aiDelivery: r.delivery,
   } as any;
 }
@@ -617,6 +661,15 @@ async function grade(s: Session): Promise<Feedback> {
   const { value } = await withFallback(s, () => aiGrade(s), () => demoGrade(s));
   const { aiDelivery, ...rest } = value as any;
   const feedback: Feedback = { ...rest, createdProgressIds: [] };
+  // Demo grading (or a sparse AI reply): fall back to the bank's reference outline and drills.
+  for (const q of feedback.perQuestion) {
+    if (!q.modelAnswer) {
+      const outline = getQuestion(q.questionId)?.outline;
+      if (outline) Object.assign(q, { modelAnswer: outline, modelAnswerSource: 'outline' });
+    }
+  }
+  for (const imp of feedback.improvements) if (!imp.steps?.length) imp.steps = [SKILLS[imp.skill]?.probe ? `Answer this before moving on: ${SKILLS[imp.skill].probe}` : '', imp.drill].filter(Boolean);
+  if (!feedback.nextActions?.length) feedback.nextActions = feedback.improvements.map((i) => i.drill).slice(0, 3);
   const answered = s.plan.filter((id) => answersFor(s, id).length).length;
   if (answered < s.plan.length) {
     feedback.partial = { answered, total: s.plan.length };

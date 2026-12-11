@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { api, go, type SessionView } from '../api';
-import type { Loop, ProgressItem, ScoreDim } from '../../shared/types';
+import type { Loop, ProgressItem, QuestionResult, ScoreDim, Session } from '../../shared/types';
 import { LANGUAGE_LABELS, ROLE_LABELS, ROUND_LABELS } from '../../shared/types';
 import { RunOutput } from './Room';
 import { DESIGN_SECTIONS } from '../components/DesignPad';
@@ -21,11 +21,13 @@ export default function Review({ id }: { id: string }) {
   const [items, setItems] = useState<ProgressItem[]>([]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [before, setBefore] = useState<Session | null>(null);
 
   useEffect(() => {
     api.session(id).then(async (v) => {
       if (v.session.status !== 'completed') return go(`/session/${id}`);
       setView(v);
+      if (v.session.retryOf) api.session(v.session.retryOf.sessionId).then((o) => setBefore(o.session)).catch(() => {});
       if (v.session.loopId) api.loops().then((ls) => setLoop(ls.find((l) => l.id === v.session.loopId) || null));
       api.progress().then(setItems);
     }).catch((e) => setErr(e.message));
@@ -38,6 +40,17 @@ export default function Review({ id }: { id: string }) {
   const nextRound = loop?.rounds.findIndex((r) => r.status === 'pending' || r.status === 'in_progress') ?? -1;
   const signalClass = f.signal === 'Strong hire' ? 'good' : f.signal === 'Lean hire' ? 'accent' : f.signal === 'Lean no hire' ? 'warn' : 'bad';
   const itemFor = (skill: string) => items.find((p) => p.role === s.role && p.skill === skill);
+
+  const retry = async (questionId: string) => {
+    setBusy(true);
+    try {
+      const v = await api.retry(id, questionId);
+      go(`/session/${v.session.id}`);
+    } catch (e: any) {
+      setErr(e.message);
+      setBusy(false);
+    }
+  };
 
   const startItem = async (itemId: string, kind: 'drill' | 'retest') => {
     setBusy(true);
@@ -127,8 +140,19 @@ export default function Review({ id }: { id: string }) {
         </div>
       </div>
 
+      {s.retryOf && before?.feedback && <RetryComparison before={before} after={s} questionId={s.retryOf.questionId} />}
+
+      {!!f.nextActions?.length && (
+        <div className="card next-actions">
+          <h2>Next time, do this</h2>
+          <ol>
+            {f.nextActions.map((a, i) => <li key={i}>{a}</li>)}
+          </ol>
+        </div>
+      )}
+
       <div className="card">
-        <h2>Top {f.improvements.length || ''} improvement{f.improvements.length === 1 ? '' : 's'}</h2>
+        <h2>How to improve: top {f.improvements.length || ''} gap{f.improvements.length === 1 ? '' : 's'}</h2>
         {!f.improvements.length && <p className="muted">No major gaps found against the rubric for this round.</p>}
         <div className="stack">
           {f.improvements.map((imp, i) => {
@@ -136,12 +160,33 @@ export default function Review({ id }: { id: string }) {
             return (
               <div key={i} className="card" style={{ boxShadow: 'none' }}>
                 <div className="row"><span className="badge accent">{imp.skillLabel}</span></div>
-                <p style={{ marginTop: 6 }}><strong>What was missing:</strong> {imp.missing}</p>
+                <div className="section-title">What you said</div>
                 <div className="quote">{imp.quote}</div>
-                <p><strong>Retry / drill:</strong> {imp.drill}</p>
+                <div className="section-title">What was missing</div>
+                <p style={{ margin: 0 }}>{imp.missing}</p>
+                {!!imp.steps?.length && (
+                  <>
+                    <div className="section-title">How to fix it</div>
+                    <ol className="steps">{imp.steps.map((st, j) => <li key={j}>{st}</li>)}</ol>
+                  </>
+                )}
+                {imp.example && (
+                  <>
+                    <div className="section-title">Say it like this</div>
+                    <div className="say-it">{imp.example}</div>
+                  </>
+                )}
+                <div className="section-title">Practise it</div>
+                <p style={{ marginTop: 0 }}>{imp.drill}</p>
+                {s.plan.includes(imp.questionId) && (
+                  <div className="row" style={{ marginBottom: 6 }}>
+                    <button className="small primary" disabled={busy} onClick={() => retry(imp.questionId)}>Retry this question now</button>
+                    <small className="muted">Same question, mock rules — you'll see a before/after comparison.</small>
+                  </div>
+                )}
                 {item && (
                   <div className="row">
-                    <button className="small primary" disabled={busy} onClick={() => startItem(item.id, 'drill')}>Drill now (coaching, fresh question)</button>
+                    <button className="small" disabled={busy} onClick={() => startItem(item.id, 'drill')}>Drill now (coaching, fresh question)</button>
                     <button className="small" disabled={busy} onClick={() => startItem(item.id, 'retest')}>Fresh retest (no hints)</button>
                     <a href="#/progress" className="small">Saved to My Progress</a>
                   </div>
@@ -153,10 +198,15 @@ export default function Review({ id }: { id: string }) {
       </div>
 
       <div className="card">
-        <h2>Rubric evidence</h2>
-        {f.perQuestion.map((q) => (
-          <div key={q.questionId} style={{ marginBottom: '1rem' }}>
-            <p><strong>{q.prompt.length > 220 ? q.prompt.slice(0, 217) + '…' : q.prompt}</strong></p>
+        <h2>Question by question</h2>
+        {f.perQuestion.map((q, qi) => (
+          <div key={q.questionId} className="qblock">
+            <div className="row" style={{ alignItems: 'flex-start' }}>
+              <p style={{ margin: 0, flex: 1 }}><strong>{qi + 1}. {q.prompt}</strong></p>
+              <button className="small" disabled={busy} onClick={() => retry(q.questionId)}>Retry</button>
+            </div>
+            {q.wentWell && <p className="went-well">✓ <strong>Went well:</strong> {q.wentWell}</p>}
+            <div className="section-title">Rubric</div>
             <ul className="points">
               {q.points.map((p, i) => (
                 <li key={i}>
@@ -166,6 +216,23 @@ export default function Review({ id }: { id: string }) {
                 </li>
               ))}
             </ul>
+            {q.modelAnswer && (
+              <details className="model" open={qi === 0}>
+                <summary>{q.modelAnswerSource === 'outline' ? 'What a strong answer covers (reference outline)' : 'Model answer — how a strong candidate would say it'}</summary>
+                <div className="model-body">{q.modelAnswer}</div>
+              </details>
+            )}
+            {!!q.followupAnswers?.length && (
+              <details className="model">
+                <summary>Model answers to the follow-ups you were asked ({q.followupAnswers.length})</summary>
+                {q.followupAnswers.map((fa, i) => (
+                  <div key={i} className="model-body">
+                    <div className="muted" style={{ marginBottom: 4 }}>Interviewer: “{fa.question}”</div>
+                    {fa.answer}
+                  </div>
+                ))}
+              </details>
+            )}
           </div>
         ))}
         {!f.perQuestion.length && <p className="muted">No answers were recorded.</p>}
@@ -264,6 +331,38 @@ export default function Review({ id }: { id: string }) {
         <button className="primary" onClick={() => go('/')}>Practice again</button>
         <button onClick={() => go('/progress')}>My Progress</button>
       </div>
+    </div>
+  );
+}
+
+/** Before/after for an immediate retry of one question. */
+function RetryComparison({ before, after, questionId }: { before: Session; after: Session; questionId: string }) {
+  const pick = (x: Session): QuestionResult | undefined => x.feedback?.perQuestion.find((q) => q.questionId === questionId);
+  const b = pick(before);
+  const a = pick(after);
+  if (!b || !a) return null;
+  const met = (q: QuestionResult) => q.points.filter((p) => p.met).length;
+  const gained = a.points.filter((p) => p.met && !b.points.find((x) => x.skill === p.skill)?.met);
+  const lost = a.points.filter((p) => !p.met && b.points.find((x) => x.skill === p.skill)?.met);
+  const dims: [string, number, number][] = [
+    ['Technical', before.feedback!.technical.score, after.feedback!.technical.score],
+    ['Reasoning', before.feedback!.reasoning.score, after.feedback!.reasoning.score],
+    ['Clarity', before.feedback!.clarity.score, after.feedback!.clarity.score],
+  ];
+  const better = met(a) > met(b);
+  return (
+    <div className={`card notice ${better ? 'good' : met(a) === met(b) ? 'info' : 'warn'}`}>
+      <h2 style={{ marginTop: 0 }}>Retry: before → after</h2>
+      <p style={{ marginTop: 0 }}>
+        Rubric points met: <strong>{met(b)}/{b.points.length} → {met(a)}/{a.points.length}</strong>{' · '}
+        {dims.map(([n, x, y]) => (
+          <span key={n} style={{ marginRight: 10 }}>{n} {x} → <strong>{y}</strong>{y > x ? ' ▲' : y < x ? ' ▼' : ''}</span>
+        ))}
+      </p>
+      {gained.length > 0 && <p style={{ margin: '4px 0' }}>✓ Now covered: {gained.map((p) => p.label).join(', ')}</p>}
+      {lost.length > 0 && <p style={{ margin: '4px 0' }}>✗ Covered last time but missed now: {lost.map((p) => p.label).join(', ')}</p>}
+      {!gained.length && !lost.length && <p style={{ margin: '4px 0' }}>Same rubric points as last time — check “How to fix it” below for the specific missing piece.</p>}
+      <small><a href={`#/review/${before.id}`}>See the original attempt</a></small>
     </div>
   );
 }
