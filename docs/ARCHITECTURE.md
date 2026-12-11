@@ -4,6 +4,23 @@ Mockio is a single-user mock-interview app that runs entirely on your own machin
 
 This document explains how those pieces fit together and where to make changes. For setup and features, see the [README](../README.md).
 
+## Tech stack
+
+| Technology | Used for |
+|---|---|
+| React, Vite, TypeScript | The web interface |
+| Express on Node.js | The server and its JSON API |
+| Claude Code CLI (`claude -p`) | The AI interviewer, coach and grader, and question generation with web search. Uses your existing Claude login, so no API key is stored. |
+| Web Speech API (in the browser) | Speech-to-text for spoken answers and reading questions aloud |
+| Browser audio recording | Measuring pace, pauses, pitch and volume for delivery feedback |
+| whisper.cpp (local) | Accurate verbatim transcripts and filler-word counts from recordings |
+| JDK, Python 3 and Node | Running coding answers against the tests |
+| CodeMirror | The code editor |
+| JSON file (`data/db.json`) | Storing all data; there is no database server |
+| Hand-written SVG | The trend charts |
+| tsx | Running the TypeScript server directly, without a build step |
+| End-to-end test script (`scripts/e2e-api.ts`) | Checking the whole app through its API |
+
 ## System overview
 
 ```mermaid
