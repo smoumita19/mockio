@@ -41,7 +41,7 @@ export function findClaudeBinary(): string | null {
   return cachedBin;
 }
 
-const WORKDIR = path.join(os.tmpdir(), 'interview-prep-claude');
+const WORKDIR = path.join(os.tmpdir(), 'mockio-claude');
 
 /** `web: true` lets the model use WebSearch/WebFetch (read-only) to look up current interview questions. */
 export async function callClaude(system: string, prompt: string, model: string, timeoutMs = 90000, opts: { web?: boolean } = {}): Promise<any> {

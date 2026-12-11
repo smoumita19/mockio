@@ -1,4 +1,4 @@
-# Interview Prep
+# Mockio
 
 A personal, voice-first mock interview simulator for Senior Java Backend, SDE II and Forward Deployed Engineer roles. It runs locally as a single-user web app.
 

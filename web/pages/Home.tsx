@@ -164,11 +164,12 @@ export default function Home() {
         </div>
       )}
 
-      <div className="card">
-        <div className="row" style={{ alignItems: 'flex-start' }}>
-          <div style={{ flex: 1, minWidth: 240 }}>
-            <h2 style={{ marginBottom: 4 }}>Practice next</h2>
-            <p className="muted" style={{ margin: 0 }}>{pn ? pn.reason : 'Loading…'}</p>
+      <div className="hero">
+        <div className="row" style={{ alignItems: 'flex-end', gap: '1rem' }}>
+          <div style={{ flex: 1, minWidth: 260 }}>
+            <small style={{ textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 700 }}>Practice next</small>
+            <h1>{pn?.item ? pn.item.skillLabel : 'Find your weak spots'}</h1>
+            <p>{pn ? pn.reason : 'Loading…'}</p>
             {rq && rq.items.length > 0 && (
               <div style={{ margin: '4px 0' }}>
                 <span className={`badge ${rq.dueNow ? 'warn' : 'good'}`}>{rq.dueNow ? `${rq.dueNow} skill${rq.dueNow > 1 ? 's' : ''} due for review` : 'Nothing due'}</span>{' '}
@@ -181,7 +182,9 @@ export default function Home() {
               </small>
             )}
           </div>
-          <button className="primary" disabled={busy || !pn} onClick={startNext}>Start 15-min drill</button>
+          <div className="hero-actions">
+            <button className="primary" disabled={busy || !pn} onClick={startNext}>Start 15-min drill →</button>
+          </div>
         </div>
       </div>
 

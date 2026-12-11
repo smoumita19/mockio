@@ -331,12 +331,12 @@ app.delete('/api/stories/:id', wrap((req) => {
 
 // ── Backup ─────────────────────────────────────────────────────────────
 app.get('/api/export', (_req, res) => {
-  res.setHeader('Content-Disposition', `attachment; filename="interview-prep-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.setHeader('Content-Disposition', `attachment; filename="mockio-backup-${new Date().toISOString().slice(0, 10)}.json"`);
   res.json(store.exportAll());
 });
 app.post('/api/import', wrap((req) => {
   const d = req.body;
-  if (!d || typeof d !== 'object' || !('sessions' in d)) throw new Error('Not an Interview Prep backup file');
+  if (!d || typeof d !== 'object' || !('sessions' in d)) throw new Error('Not a Mockio backup file');
   store.importAll(d);
   return { ok: true };
 }));
@@ -361,7 +361,7 @@ async function main() {
   }
   app.listen(PORT, '127.0.0.1', () => {
     const ai = aiStatus();
-    console.log(`Interview Prep running at http://localhost:${PORT}`);
+    console.log(`Mockio running at http://localhost:${PORT}`);
     console.log(`AI: ${ai.active === 'ai' ? 'Claude CLI (' + ai.binary + ')' : 'DEMO MODE'} — ${ai.detail}`);
     console.log(`Data: ${store.file}`);
   });

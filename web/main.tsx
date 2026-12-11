@@ -62,7 +62,13 @@ function App() {
   return (
     <AppCtx.Provider value={{ ai, whisper, settings, refresh }}>
       <header className="topbar">
-        <a className="brand" href="#/">Interview Prep</a>
+        <a className="brand" href="#/" aria-label="Mockio home">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M5 18V7l7 6 7-6v11" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </span>
+          <span className="brand-name">Mockio</span>
+          <span className="brand-tag">mock interviews</span>
+        </a>
         <nav className="nav">
           {nav('/', 'Practice')}
           {nav('/progress', 'My Progress')}
@@ -71,8 +77,8 @@ function App() {
         </nav>
         <span className="spacer" />
         {ai && (
-          <a href="#/settings" className={`badge ${ai.active === 'ai' ? 'good' : 'warn'}`} style={{ textDecoration: 'none' }}>
-            {ai.active === 'ai' ? 'AI: Claude' : 'DEMO MODE'}
+          <a href="#/settings" className={`badge status-pill ${ai.active === 'ai' ? 'good' : 'warn'}`} title={ai.detail}>
+            {ai.active === 'ai' ? 'Claude connected' : 'Demo mode'}
           </a>
         )}
       </header>
