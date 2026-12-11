@@ -1,0 +1,288 @@
+# Architecture
+
+Mockio is a single-user mock-interview app that runs entirely on your own machine. A React UI talks to one Express server over a JSON API. The server holds the interview logic, calls Claude through the local Claude Code CLI, runs code with the installed language toolchains, transcribes speech with a local Whisper build, and stores everything in one JSON file.
+
+This document explains how those pieces fit together and where to make changes. For setup and features, see the [README](../README.md).
+
+## System overview
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI["React UI<br/>web/pages/*"]
+    Speech["Web Speech API<br/>speech-to-text, read-aloud"]
+    Rec["Recorder<br/>WAV + voice metrics"]
+  end
+
+  subgraph Server["Express server · server/index.ts · 127.0.0.1:5174"]
+    API["JSON API"]
+    Engine["Interview engine<br/>server/engine/*"]
+    Content["Seeded content<br/>server/content/*"]
+    Store["JSON store<br/>server/store.ts"]
+    Runner["Code runner<br/>server/codeRunner.ts"]
+    Whisper["Whisper wrapper<br/>server/whisper.ts"]
+  end
+
+  subgraph Local["Local machine"]
+    Claude["Claude Code CLI<br/>claude -p"]
+    Tool["javac / java · python3 · node"]
+    WCPP["whisper.cpp<br/>tools/whisper.cpp"]
+    DB[("data/db.json<br/>data/audio/*.wav")]
+  end
+
+  Web(("Web<br/>WebSearch, WebFetch"))
+
+  UI <--> API
+  Speech --> UI
+  Rec --> UI
+  API --> Engine
+  Engine --> Content
+  Engine --> Store
+  Engine --> Claude
+  Claude -.->|fresh questions only| Web
+  API --> Runner --> Tool
+  Engine --> Whisper --> WCPP
+  Store --> DB
+```
+
+Everything except the optional web search stays on the machine. The server listens only on `127.0.0.1` and has no login, because it is built for one person on their own computer.
+
+## Repository layout
+
+| Path | What it holds |
+|---|---|
+| `shared/types.ts` | Types shared by server and UI: `Session`, `Turn`, `Feedback`, `ProgressItem`, `Settings`, and more. The data contract for the whole app. |
+| `server/index.ts` | Express app: every API route, static file serving in production, Vite middleware in `--dev`. |
+| `server/store.ts` | The persistence layer: in-memory collections flushed to `data/db.json`. |
+| `server/engine/interview.ts` | Session lifecycle: start, answer, follow-up, hint, closing, end, grade, re-grade, retry. The largest module. |
+| `server/engine/bank.ts` | Question selection and scoring, rubric resolution, job-description analysis, round sizes and timings. |
+| `server/engine/generate.ts` | AI-written questions (with optional web search), coding-problem generation and validation, loop-from-JD suggestions. |
+| `server/engine/claude.ts` | Finds the Claude CLI and calls it in JSON mode; extracts the JSON reply. |
+| `server/engine/demo.ts` | The rule-based interviewer and keyword grader used in demo mode and when an AI call fails. |
+| `server/engine/progress.ts` | Progress items, spaced-repetition scheduling, the review queue and "Practice next". |
+| `server/engine/delivery.ts` | Spoken-delivery scoring from recording metrics and Whisper output. |
+| `server/engine/trends.ts` | Per-session scores, delivery metrics and per-skill hit rates over time. |
+| `server/codeRunner.ts` | Runs Java, Python and JavaScript solutions against a problem's tests. |
+| `server/whisper.ts` | Finds the local whisper.cpp build and transcribes recordings. |
+| `server/content/` | Seeded data: `questions.ts` (bank and customer briefs), `skills.ts` (rubric taxonomy), `coding.ts` (problems and tests), `profiles.ts` (interview styles), `stories.ts` (starter stories). |
+| `web/` | React UI built with Vite. `pages/` has one file per screen; `components/` has the code editor, design pad and trend charts; `api.ts` is the typed API client. |
+| `scripts/e2e-api.ts` | End-to-end API test that starts the real server against a throwaway data folder. |
+| `scripts/setup-whisper.sh` | One-time build of whisper.cpp and model download into `tools/`. |
+
+Git ignores `data/`, `dist/`, `tools/` and `node_modules/`.
+
+## The interview engine
+
+### Session lifecycle
+
+A `Session` moves through four phases. Every candidate turn goes through `submitAnswer`, which decides what happens next based on the phase and mode.
+
+```mermaid
+stateDiagram-v2
+  [*] --> question: startSession
+  question --> question: answer, then follow-up or coach note
+  question --> question: next question
+  question --> closing: last question done
+  closing --> closing: first candidate question, interviewer replies
+  closing --> wrapup: second candidate question
+  question --> done: end early (partial)
+  closing --> done: end round
+  wrapup --> done: end round
+  done --> done: re-grade
+  done --> [*]
+```
+
+**Starting a session** (`startSession`):
+
+1. `selectPlan` in `bank.ts` picks question ids from the seeded bank plus any saved AI-generated questions. A retry skips this and uses the one question it was given.
+2. If fresh questions were requested, or a retest has run out of unused questions for its skill, `generateQuestions` writes new ones and they replace the plan. If generation fails, the session falls back to the bank and says so in the transcript.
+3. For coding rounds, the starter code is chosen for the requested language.
+
+**Question selection** scores each candidate question and takes the best, preferring different primary skills within a round. The score adds:
+
+- a small random amount, for variety;
+- a large boost for the target skill on drills and retests;
+- skills and tags that match the job description;
+- skills, tags and difficulty favoured by the interview style (profile);
+- a boost for generated questions written for the target company;
+- a penalty for questions used in the last 12 sessions.
+
+### Modes
+
+- **Mock:** after each answer, Claude decides whether to ask one follow-up or move on. Priorities: an unsupported claim, then an unexplained trade-off, then an uncovered rubric point. Feedback comes only at the end.
+- **Coaching:** after each answer the coach writes a short note. A hint ladder goes nudge → pattern or focus area → strategy or structure → full explanation. The explanation is held back until the candidate has retried. All help is recorded and shown in the feedback.
+
+### Grading
+
+`endSession` waits up to five minutes for any pending Whisper jobs, then grades:
+
+```mermaid
+sequenceDiagram
+  participant UI
+  participant API as server/index.ts
+  participant Eng as interview.ts
+  participant C as Claude CLI
+  participant P as progress.ts
+  participant S as store
+
+  UI->>API: POST /api/sessions/:id/end
+  API->>Eng: endSession
+  Eng->>Eng: wait for Whisper (max 5 min)
+  Eng->>C: transcript + rubric + outlines + code/design + delivery metrics
+  C-->>Eng: JSON: scores, rubric evidence, improvements,<br/>model answers, next actions, delivery
+  Eng->>Eng: validate and merge with the rubric structure,<br/>fill gaps from the reference outline
+  Eng->>P: applyFeedbackToProgress
+  P->>S: create or update progress items,<br/>schedule the next review
+  Eng->>S: save session
+  API-->>UI: session + feedback
+```
+
+The grader's reply is never trusted as-is. Rubric points, skill ids, question ids and score ranges are checked against the seeded structure, and anything missing or invalid is replaced. In demo mode, or when the call fails, `demoGrade` grades the round by matching rubric keywords.
+
+The grading prompt includes fairness rules: a short clarifying question is never penalised, and the candidate is judged on their own words rather than on the interviewer's paraphrase.
+
+### AI integration and fallback
+
+All model calls go through `callClaude` in `claude.ts`. It runs `claude -p --output-format json` with a system prompt and no tools, or with WebSearch and WebFetch only when generating fresh questions. It uses the person's existing Claude Code login, so the app never stores an API key.
+
+Every AI call in the interview flow is wrapped in `withFallback`. If the session is in demo mode, or the call throws or returns unusable JSON, the matching rule-based function in `demo.ts` runs instead and the turn is labelled with its source (`ai` or `demo`). An interview never stops because of an AI failure.
+
+| AI call | Where | Timeout | Fallback |
+|---|---|---|---|
+| Follow-up or move on | `submitAnswer` | 90 s | `demoFollowup` |
+| Coach note | `submitAnswer` | 90 s | `demoCoachNote` |
+| Hint | `requestHint` | 90 s | `demoHint` |
+| Reply to closing questions | `submitAnswer` | 90 s | canned reply |
+| Grade round | `aiGrade` | 240 s | `demoGrade` |
+| Generate questions (web) | `generate.ts` | 300 s (coding 360 s) | session uses the bank |
+| Generate questions (no web) | `generate.ts` | 150 s (coding 240 s) | session uses the bank |
+| Suggest loop from JD | `suggestLoop` | 90 s | `demoLoopSuggestion` |
+
+### Fresh question generation
+
+```mermaid
+flowchart TD
+  A["Request: role, round, count,<br/>company?, JD?, style, target skill?"] --> B{"Web search on?"}
+  B -- yes --> C["Claude searches recent interview reports<br/>(max 4 searches, 2 page fetches)"]
+  B -- no --> D["Claude uses the JD or its own knowledge"]
+  C --> E["Claude writes questions in the bank's format:<br/>prompt, rubric skills + keywords, outline, sources"]
+  D --> E
+  E --> F{"Coding round?"}
+  F -- no --> G["Validate: skills limited to those<br/>allowed for the round"]
+  F -- yes --> H["Run Claude's reference solution against its own tests<br/>in Java, Python and JavaScript"]
+  H --> I{"Any language passed?"}
+  I -- no --> X["Reject the problem"]
+  I -- yes --> J["Keep only the languages that passed"]
+  G --> K[("Save to the questions collection")]
+  J --> K
+```
+
+Generated questions use the same `Question` shape as the seeded bank, so rubric grading, progress tracking and retests work on them unchanged. Removing one in Settings only marks it `retired`, so old sessions that used it still render.
+
+## Code runner
+
+`codeRunner.ts` writes the candidate's code and a test harness to a fresh temp folder, runs it, and parses the final `RESULT passed/total` line.
+
+| Language | Harness | Command | Limits |
+|---|---|---|---|
+| Java | Hand-written `Main.java` per problem, using shared `check`/`run` helpers | `javac`, then `java -Xmx128m` | 30 s compile, 8 s run |
+| Python | Generated from the problem's language-neutral test spec and appended to the code | `python3 -I` | 8 s |
+| JavaScript | Generated from the same spec and appended to the code | `node --max-old-space-size=128` | 8 s |
+
+A test spec is either a function with input/expected cases or a class with scripted method calls. Results are compared as canonical JSON, optionally ignoring order.
+
+This is not a security sandbox. It is safe only because the one person running the app is also the one writing the code. Hosting the app publicly would need real isolation.
+
+## Voice and delivery
+
+```mermaid
+flowchart LR
+  Mic["Microphone"] --> R["recorder.ts:<br/>WAV, pace, pauses,<br/>pitch, volume"]
+  Mic --> SR["Web Speech API:<br/>live transcript"]
+  R -- "WAV + metrics" --> Up["POST /audio"]
+  SR -- "answer text" --> Ans["POST /answer"]
+  Up --> Disk[("data/audio/<br/>session/answer.wav")]
+  Ans --> W["whisper.ts:<br/>verbatim transcript,<br/>filler words"]
+  Disk --> W
+  W --> G["Grader prefers the<br/>verbatim text"]
+  R --> D["delivery.ts:<br/>rule-based delivery score"]
+  D --> G
+```
+
+The browser measures timing and pitch itself, because Whisper's word timings were unreliable with the small model. Whisper is used only for the verbatim text and filler-word counts. Transcription starts in the background when an answer is submitted; grading waits for it.
+
+## Data model and storage
+
+`store.ts` keeps all collections in memory and rewrites `data/db.json` after every change: it writes a temp file, then renames it over the old one so a crash mid-write cannot corrupt the data. `DATA_DIR` moves the data folder, which the end-to-end test uses to avoid touching real data.
+
+| Collection | Holds | Written by |
+|---|---|---|
+| `sessions` | Plan, turns (with audio metrics and Whisper results), hints, code/design work, feedback, style, retry link | `interview.ts`, code runs |
+| `loops` | Multi-round interview loops and each round's status | Loop routes, `interview.ts` |
+| `progress` | One item per weakness (role + skill): what went wrong, latest attempt, verified passes, spaced-repetition box and due date | `progress.ts` |
+| `stories` | The candidate's story bank and where each story was used | Story routes, `interview.ts` |
+| `settings` | Model, demo mode, background notes, target JD and date, default style, company, language and fresh-question options | Settings route |
+| `questions` | AI-generated questions with their source metadata | `generate.ts` |
+| `problems` | AI-generated coding problems with their test spec and validated languages | `generate.ts` |
+
+Every other module goes through the store's `get`, `put`, `all` and `remove` functions. Moving to SQLite or Postgres would mean replacing `store.ts`, plus a one-time import of `db.json`.
+
+## Progress and spaced repetition
+
+Each graded round turns its top improvements into progress items, keeping one open item per role and skill. Items are scheduled in Leitner boxes:
+
+```mermaid
+flowchart LR
+  N["New weakness<br/>box 0, due now"] --> R{"Review result"}
+  R -- "independent pass" --> U["Up one box<br/>next review in 1 / 3 / 7 / 14 / 30 / 60 days"]
+  R -- "passed with help" --> S["Same box<br/>due tomorrow"]
+  R -- "missed, or the weakness<br/>showed up again" --> Z["Back to box 0<br/>due tomorrow"]
+  U --> R
+  S --> R
+  Z --> R
+```
+
+With an interview date set, no interval is longer than half the days left, so every skill gets another look first. "Practice next" scores items by status, how overdue they are, the target role and the job description.
+
+## Request flow example: answering a question
+
+```mermaid
+sequenceDiagram
+  participant U as Room page
+  participant A as API
+  participant E as interview.ts
+  participant C as Claude CLI
+  participant W as whisper.ts
+  participant S as store
+
+  U->>A: POST /sessions/:id/audio (WAV)
+  A->>S: save data/audio/...wav
+  U->>A: POST /sessions/:id/answer (text, metrics, audioId)
+  A->>E: submitAnswer
+  E->>W: transcribe in the background
+  E->>C: context + transcript + rubric → follow up or move on?
+  C-->>E: JSON reply with action (followup or next), text and probe
+  E->>S: save turns
+  A-->>U: updated session
+  W-->>S: Whisper result saved when ready
+```
+
+## Frontend
+
+The UI is a small React app with hash routing in `web/main.tsx`. Its routes are `#/`, `#/session/:id`, `#/review/:id`, `#/progress`, `#/progress/trends`, `#/stories` and `#/settings`. A context provider holds the AI status, Whisper status and settings. All server calls go through `web/api.ts`, which reuses the types from `shared/types.ts`, so the API contract is checked at compile time on both sides.
+
+Trend charts are hand-written SVG in `web/components/Trends.tsx`, with no chart library. Colours come from CSS variables in `web/styles.css` with separate light and dark values.
+
+## Testing
+
+`npm run e2e` builds nothing itself; run `npm run build` first. It starts the real server against a temporary data folder in demo mode and exercises every route: every role and round, both modes, all three code runners, loops, partial rounds, recordings, profiles, JD suggestions, spaced repetition, trends, model answers and retries. With `E2E_AI=1` it also runs a real Claude drill and a web-searched fresh question; with `E2E_AI_CODING=1` it generates and validates a coding problem. Those two options use your Claude plan.
+
+`npm run typecheck` checks the server, the UI and the shared types together.
+
+## Known limits
+
+- **Single user, no login.** Settings and data are global, and the server trusts every request.
+- **Whole-file writes.** Every change rewrites `db.json`, which slows down as the data grows, and two server processes on one file would overwrite each other.
+- **Code runs unsandboxed** with the local toolchains, protected only by timeouts and memory caps.
+- **Depends on the local Claude CLI and login**, so it cannot be hosted as-is. Hosting would need the Claude API with a key, a hosted database, a code sandbox, hosted speech-to-text, blob storage for audio, and authentication.
+- **AI grading varies a little between runs.** Re-grading the same session can move a score by a point.

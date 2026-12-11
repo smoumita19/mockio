@@ -77,6 +77,9 @@ E2E_AI=1 E2E_AI_CODING=1 npm run e2e  # also generates and validates one coding 
 
 ## Layout
 
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit together, with diagrams.
+
+
 - `server/content/`: question bank, skills and rubric, coding problems with Java test harnesses, customer briefs, starter stories
 - `server/engine/`: question selection, demo interviewer, Claude CLI provider, session lifecycle, progress and Practice next
 - `server/content/profiles.ts`: interview styles
