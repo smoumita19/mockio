@@ -14,7 +14,7 @@ flowchart LR
     Rec["Recorder<br/>WAV + voice metrics"]
   end
 
-  subgraph Server["Express server · server/index.ts · 127.0.0.1:5174"]
+  subgraph Server["Express server - server/index.ts - 127.0.0.1:5174"]
     API["JSON API"]
     Engine["Interview engine<br/>server/engine/*"]
     Content["Seeded content<br/>server/content/*"]
@@ -25,7 +25,7 @@ flowchart LR
 
   subgraph Local["Local machine"]
     Claude["Claude Code CLI<br/>claude -p"]
-    Tool["javac / java · python3 · node"]
+    Tool["javac / java - python3 - node"]
     WCPP["whisper.cpp<br/>tools/whisper.cpp"]
     DB[("data/db.json<br/>data/audio/*.wav")]
   end
@@ -40,8 +40,10 @@ flowchart LR
   Engine --> Store
   Engine --> Claude
   Claude -.->|fresh questions only| Web
-  API --> Runner --> Tool
-  Engine --> Whisper --> WCPP
+  API --> Runner
+  Runner --> Tool
+  Engine --> Whisper
+  Whisper --> WCPP
   Store --> DB
 ```
 
@@ -162,17 +164,17 @@ Every AI call in the interview flow is wrapped in `withFallback`. If the session
 
 ```mermaid
 flowchart TD
-  A["Request: role, round, count,<br/>company?, JD?, style, target skill?"] --> B{"Web search on?"}
-  B -- yes --> C["Claude searches recent interview reports<br/>(max 4 searches, 2 page fetches)"]
-  B -- no --> D["Claude uses the JD or its own knowledge"]
+  A["Request: role, round, count,<br/>company, JD, style, target skill"] --> B{"Web search on"}
+  B -->|yes| C["Claude searches recent interview reports<br/>(max 4 searches, 2 page fetches)"]
+  B -->|no| D["Claude uses the JD or its own knowledge"]
   C --> E["Claude writes questions in the bank's format:<br/>prompt, rubric skills + keywords, outline, sources"]
   D --> E
-  E --> F{"Coding round?"}
-  F -- no --> G["Validate: skills limited to those<br/>allowed for the round"]
-  F -- yes --> H["Run Claude's reference solution against its own tests<br/>in Java, Python and JavaScript"]
-  H --> I{"Any language passed?"}
-  I -- no --> X["Reject the problem"]
-  I -- yes --> J["Keep only the languages that passed"]
+  E --> F{"Coding round"}
+  F -->|no| G["Validate: skills limited to those<br/>allowed for the round"]
+  F -->|yes| H["Run Claude's reference solution against its own tests<br/>in Java, Python and JavaScript"]
+  H --> I{"Any language passed"}
+  I -->|no| X["Reject the problem"]
+  I -->|yes| J["Keep only the languages that passed"]
   G --> K[("Save to the questions collection")]
   J --> K
 ```
@@ -199,8 +201,8 @@ This is not a security sandbox. It is safe only because the one person running t
 flowchart LR
   Mic["Microphone"] --> R["recorder.ts:<br/>WAV, pace, pauses,<br/>pitch, volume"]
   Mic --> SR["Web Speech API:<br/>live transcript"]
-  R -- "WAV + metrics" --> Up["POST /audio"]
-  SR -- "answer text" --> Ans["POST /answer"]
+  R -->|WAV + metrics| Up["POST /audio"]
+  SR -->|answer text| Ans["POST /answer"]
   Up --> Disk[("data/audio/<br/>session/answer.wav")]
   Ans --> W["whisper.ts:<br/>verbatim transcript,<br/>filler words"]
   Disk --> W
@@ -234,9 +236,9 @@ Each graded round turns its top improvements into progress items, keeping one op
 ```mermaid
 flowchart LR
   N["New weakness<br/>box 0, due now"] --> R{"Review result"}
-  R -- "independent pass" --> U["Up one box<br/>next review in 1 / 3 / 7 / 14 / 30 / 60 days"]
-  R -- "passed with help" --> S["Same box<br/>due tomorrow"]
-  R -- "missed, or the weakness<br/>showed up again" --> Z["Back to box 0<br/>due tomorrow"]
+  R -->|independent pass| U["Up one box<br/>next review in 1 / 3 / 7 / 14 / 30 / 60 days"]
+  R -->|passed with help| S["Same box<br/>due tomorrow"]
+  R -->|missed, or the weakness showed up again| Z["Back to box 0<br/>due tomorrow"]
   U --> R
   S --> R
   Z --> R
