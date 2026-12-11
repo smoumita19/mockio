@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Build output (npm run build)
+dist/
+
+# Local whisper.cpp build + models (scripts/setup-whisper.sh)
+tools/
+
+# Personal app data: sessions, progress, recordings (data/db.json, data/audio/)
+data/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Logs & caches
+*.log
+npm-debug.log*
+*.tsbuildinfo
+.vite/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp

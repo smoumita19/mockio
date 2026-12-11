@@ -1,0 +1,601 @@
+// Session lifecycle: start, answer, follow-up, hint, end + grade.
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  AiStatus, AudioMetrics, Feedback, HintKind, Loop, Mode, ProgressItem, Role, RoundType, Session, Settings, Story, Turn,
+} from '../../shared/types.js';
+import { ROLE_LABELS, ROUND_LABELS } from '../../shared/types.js';
+import { store, uid } from '../store.js';
+import { getQuestion, rubricFor, selectPlan, briefFor, ROUND_MINUTES, MAX_FOLLOWUPS, STARTER_NOTES } from './bank.js';
+import { CODING_MAP } from '../content/coding.js';
+import { SKILLS } from '../content/skills.js';
+import type { Question } from '../content/questions.js';
+import { callClaude, findClaudeBinary } from './claude.js';
+import {
+  answersFor, demoCoachNote, demoFollowup, demoGrade, demoHint, evidenceText, helpSummary, matchPoint, pacingNotes, questionResults,
+} from './demo.js';
+import { applyFeedbackToProgress } from './progress.js';
+import { transcribe, pendingFor, whisperStatus } from '../whisper.js';
+import { ruleDelivery, deliveryAnswers } from './delivery.js';
+
+// ── Audio files ────────────────────────────────────────────────────────
+const ID_RE = /^[a-z0-9]{6,40}$/i;
+export function audioPath(sessionId: string, audioId: string): string {
+  if (!ID_RE.test(sessionId) || !ID_RE.test(audioId)) throw new Error('Bad audio id');
+  return path.join(path.dirname(store.file), 'audio', sessionId, `${audioId}.wav`);
+}
+export function saveAudio(sessionId: string, wav: Buffer): string {
+  if (!store.get('sessions', sessionId)) throw new Error('Session not found');
+  if (wav.length < 44 || wav.subarray(0, 4).toString() !== 'RIFF') throw new Error('Expected a WAV recording');
+  const id = uid('a');
+  const p = audioPath(sessionId, id);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, wav);
+  return id;
+}
+/** Transcribe now (used by "Re-transcribe with Whisper" before submitting). */
+export async function transcribeAudio(sessionId: string, audioId: string) {
+  const p = audioPath(sessionId, audioId);
+  if (!fs.existsSync(p)) throw new Error('Recording not found');
+  return transcribe(p);
+}
+
+// ── Settings / AI status ───────────────────────────────────────────────
+export function getSettings(): Settings {
+  const s = store.get<Settings>('settings', 'main');
+  return {
+    forceDemo: false,
+    model: 'sonnet',
+    background: STARTER_NOTES,
+    speakQuestions: true,
+    ...(s || {}),
+  };
+}
+
+export function aiStatus(): AiStatus {
+  const settings = getSettings();
+  const bin = findClaudeBinary();
+  const available = !!bin;
+  const active = available && !settings.forceDemo ? 'ai' : 'demo';
+  return {
+    available,
+    binary: bin || undefined,
+    forceDemo: settings.forceDemo,
+    active,
+    detail: !available
+      ? 'Claude CLI not found — running in demo mode with seeded follow-ups and keyword grading.'
+      : settings.forceDemo
+        ? 'Demo mode forced in Settings.'
+        : 'Using your local Claude Code login (Pro plan usage).',
+  };
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────
+function turn(t: Omit<Turn, 'id' | 'ts'>): Turn {
+  return { id: uid('t'), ts: Date.now(), ...t };
+}
+
+function currentQuestion(s: Session): Question | undefined {
+  return s.phase === 'question' ? getQuestion(s.plan[s.qIndex]) : undefined;
+}
+
+function personaFor(q: Question): string | undefined {
+  return q.persona;
+}
+
+function save(s: Session) {
+  return store.put('sessions', s.id, s);
+}
+
+function questionText(q: Question, first: boolean, s: Session): string {
+  if (q.round === 'customer' && first) {
+    const b = briefFor(q)!;
+    return `[${b.title} — see the Brief tab] ${q.prompt}`;
+  }
+  if (q.problemId) return `${q.prompt} The editor has a starter file and tests you can run.`;
+  return q.prompt;
+}
+
+function context(s: Session, q?: Question, story?: Story): string {
+  const settings = getSettings();
+  const lines = [
+    `ROLE: ${ROLE_LABELS[s.role]}`,
+    `ROUND: ${ROUND_LABELS[s.round]} (${s.mode === 'mock' ? 'mock interview' : 'coaching'})`,
+    `CANDIDATE BACKGROUND NOTES (candidate-written; do not embellish):\n${settings.background}`,
+  ];
+  if (s.jd) lines.push(`JOB DESCRIPTION (excerpt):\n${s.jd.slice(0, 2500)}`);
+  if (q) {
+    lines.push(`CURRENT QUESTION [${q.id}]: ${q.prompt}`);
+    lines.push(`RUBRIC POINTS: ${rubricFor(q).map((p) => `${p.skill} (${p.label})`).join('; ')}`);
+    lines.push(`REFERENCE OUTLINE (for you only, never reveal unless giving the final explanation): ${q.outline}`);
+    const b = briefFor(q);
+    if (b) lines.push(`CUSTOMER BRIEF: ${b.text}\nYou speak as: ${q.persona}`);
+    const qTurns = s.turns.filter((t) => t.questionId === q.id);
+    lines.push('TRANSCRIPT FOR THIS QUESTION:\n' + qTurns.map((t) => `${t.who === 'candidate' ? 'CANDIDATE' : t.who.toUpperCase()}: ${t.text}`).join('\n'));
+    if (q.round === 'coding' && s.artifacts.code) {
+      lines.push(`CANDIDATE CODE:\n${s.artifacts.code.slice(0, 5000)}`);
+      const r = s.artifacts.lastRun;
+      lines.push(r ? `LAST TEST RUN: ${r.compiled ? `${r.passed}/${r.total} passed` : 'compile error'}` : 'TESTS NOT RUN YET');
+    }
+    if (q.round === 'system_design') lines.push(`CANDIDATE DESIGN NOTES:\n${evidenceText(s, q).slice(0, 4000)}`);
+    if (q.round === 'customer' && s.artifacts.briefNotes) lines.push(`CANDIDATE BRIEF NOTES:\n${s.artifacts.briefNotes.slice(0, 2000)}`);
+  }
+  if (story) {
+    lines.push(
+      `STORY THE CANDIDATE IS USING ("${story.title}", used ${story.usedIn.length} time(s) before):\nSituation: ${story.situation}\nResponsibility: ${story.responsibility}\nDecision: ${story.decision}\nTrade-offs: ${story.tradeoffs}\nOutcome: ${story.outcome}`,
+    );
+  }
+  return lines.join('\n\n');
+}
+
+function system(s: Session): string {
+  return [
+    `You are a realistic, rigorous interviewer for a ${ROLE_LABELS[s.role]} role, running the ${ROUND_LABELS[s.round]} round.`,
+    'Be direct and concise like a real interviewer: one question at a time, spoken style, no praise padding.',
+    'Ground everything in what the candidate actually said or wrote. Never invent facts about the candidate: do not assume metrics, responsibilities, team sizes or customer-facing experience they did not state.',
+    'When they make an unsupported claim (a number, "improved", "scalable"), ask how they know. When they skip a trade-off, ask what they gave up.',
+    'Respond with a single JSON object only, no other text.',
+  ].join(' ');
+}
+
+async function withFallback<T>(s: Session, ai: () => Promise<T>, demo: () => T): Promise<{ value: T; source: 'ai' | 'demo' }> {
+  if (s.demo) return { value: demo(), source: 'demo' };
+  try {
+    return { value: await ai(), source: 'ai' };
+  } catch (e: any) {
+    console.warn('[ai] falling back to demo:', e.message);
+    return { value: demo(), source: 'demo' };
+  }
+}
+
+// ── Lifecycle ──────────────────────────────────────────────────────────
+export interface StartOpts {
+  role: Role;
+  round: RoundType;
+  format: 'drill' | 'round';
+  mode: Mode;
+  jd?: string;
+  interviewDate?: string;
+  loopId?: string;
+  loopRoundIndex?: number;
+  targetSkill?: string;
+  progressItemId?: string;
+  isRetest?: boolean;
+}
+
+export function startSession(o: StartOpts): Session {
+  const item = o.progressItemId ? store.get<ProgressItem>('progress', o.progressItemId) : undefined;
+  const plan = selectPlan({
+    role: o.role,
+    round: o.round,
+    format: o.format,
+    jd: o.jd,
+    targetSkill: o.targetSkill,
+    exclude: item ? item.usedQuestionIds : undefined,
+  });
+  const s: Session = {
+    id: uid('s'),
+    role: o.role,
+    round: o.round,
+    format: o.format,
+    mode: o.isRetest ? 'mock' : o.mode,
+    jd: o.jd,
+    interviewDate: o.interviewDate,
+    loopId: o.loopId,
+    loopRoundIndex: o.loopRoundIndex,
+    targetSkill: o.targetSkill,
+    progressItemId: o.progressItemId,
+    isRetest: o.isRetest,
+    plan,
+    qIndex: 0,
+    followups: {},
+    probesAsked: {},
+    phase: 'question',
+    turns: [],
+    hints: [],
+    coachNotes: 0,
+    artifacts: {},
+    storyIds: [],
+    status: 'active',
+    demo: aiStatus().active === 'demo',
+    startedAt: Date.now(),
+    durationMin: o.format === 'drill' ? 15 : ROUND_MINUTES[o.round],
+  };
+  const q = getQuestion(plan[0])!;
+  if (q.problemId) s.artifacts.code = CODING_MAP[q.problemId].starter;
+  const intro =
+    o.isRetest
+      ? `Retest: ${SKILLS[o.targetSkill!]?.label}. This is a fresh question, mock rules — no hints. Take your time.`
+      : `${ROUND_LABELS[o.round]} — ${o.format === 'drill' ? '15-minute drill' : `about ${s.durationMin} minutes`}, ${s.mode === 'mock' ? 'mock mode: feedback comes at the end' : 'coaching mode: ask for a hint any time'}.`;
+  s.turns.push(turn({ who: 'system', kind: 'info', text: intro }));
+  s.turns.push(turn({ who: 'interviewer', kind: 'question', text: questionText(q, true, s), questionId: q.id, persona: personaFor(q), source: 'demo' }));
+  if (o.loopId) {
+    const loop = store.get<Loop>('loops', o.loopId);
+    if (loop && o.loopRoundIndex !== undefined && loop.rounds[o.loopRoundIndex]) {
+      loop.rounds[o.loopRoundIndex].status = 'in_progress';
+      loop.rounds[o.loopRoundIndex].sessionId = s.id;
+      store.put('loops', loop.id, loop);
+    }
+  }
+  return save(s);
+}
+
+function advance(s: Session) {
+  s.qIndex += 1;
+  if (s.qIndex >= s.plan.length) {
+    s.phase = 'closing';
+    s.reachedClosing = true;
+    const persona = s.round === 'customer' ? getQuestion(s.plan[s.plan.length - 1])?.persona : undefined;
+    s.turns.push(
+      turn({
+        who: 'interviewer',
+        kind: 'closing',
+        persona,
+        text: 'That is all from my side. Do you have any questions for me? (Answer, or end the round for feedback.)',
+      }),
+    );
+    return;
+  }
+  const q = getQuestion(s.plan[s.qIndex])!;
+  if (q.problemId && !s.artifacts.code) s.artifacts.code = CODING_MAP[q.problemId].starter;
+  s.turns.push(turn({ who: 'interviewer', kind: 'question', text: questionText(q, !q.briefId || s.qIndex === 0, s), questionId: q.id, persona: personaFor(q), source: 'demo' }));
+}
+
+export async function submitAnswer(
+  id: string,
+  body: { text: string; durationSec?: number; viaVoice?: boolean; storyId?: string; audioId?: string; metrics?: AudioMetrics },
+): Promise<Session> {
+  const s = store.get<Session>('sessions', id);
+  if (!s || s.status !== 'active') throw new Error('Session not active');
+  const text = (body.text || '').trim();
+  if (!text) throw new Error('Empty answer');
+  const q = currentQuestion(s);
+  const story = body.storyId ? store.get<Story>('stories', body.storyId) : undefined;
+  const answerTurn = turn({ who: 'candidate', kind: 'answer', text, questionId: q?.id, durationSec: body.durationSec, viaVoice: body.viaVoice, storyId: story?.id });
+  s.turns.push(answerTurn);
+  if (body.audioId && ID_RE.test(body.audioId) && fs.existsSync(audioPath(s.id, body.audioId))) {
+    const wavPath = audioPath(s.id, body.audioId);
+    const audio = (answerTurn.audio = { id: body.audioId, metrics: body.metrics, whisper: { status: whisperStatus().available ? 'pending' : 'unavailable' } as const });
+    if (whisperStatus().available)
+      transcribe(wavPath).then((r) => {
+        (audio as any).whisper = r;
+        save(s);
+      });
+  }
+  if (story && q) {
+    if (!s.storyIds.includes(story.id)) s.storyIds.push(story.id);
+  }
+
+  if (s.phase === 'closing') {
+    s.phase = 'wrapup';
+    s.turns.push(turn({ who: 'interviewer', kind: 'info', text: 'Good questions to think about. Thanks — that is the end of the round. Click “End round & get feedback”.' }));
+    return save(s);
+  }
+  if (s.phase !== 'question' || !q) return save(s);
+
+  if (s.mode === 'coaching') {
+    const { value, source } = await withFallback(
+      s,
+      async () => {
+        const r = await callClaude(
+          system(s) + ' You are in COACHING mode: be supportive but honest.',
+          `${context(s, q, story)}\n\nTASK: Briefly coach the candidate on their latest attempt (max 70 words): what it covered, the single most important thing missing (if any), and invite a retry. Do not give the full answer. JSON: {"text": "..."}`,
+          getSettings().model,
+        );
+        return String(r.text);
+      },
+      () => demoCoachNote(s, q),
+    );
+    s.coachNotes += 1;
+    s.turns.push(turn({ who: 'coach', kind: 'coach_note', text: value, questionId: q.id, source }));
+    recordStoryUse(story, s, q);
+    return save(s);
+  }
+
+  // Mock mode: follow up or move on.
+  const asked = s.followups[q.id] || 0;
+  const max = s.format === 'drill' ? MAX_FOLLOWUPS[q.round] + 1 : MAX_FOLLOWUPS[q.round];
+  let next: { text: string; probe: string } | null = null;
+  let source: 'ai' | 'demo' = 'demo';
+  if (asked < max) {
+    const r = await withFallback(
+      s,
+      async () => {
+        const out = await callClaude(
+          system(s),
+          `${context(s, q, story)}\n\nFollow-ups already asked on this question: ${asked} of max ${max}. Probes used: ${(s.probesAsked[q.id] || []).join(', ') || 'none'}.\n\nTASK: Decide whether to ask ONE follow-up on the current question or move on. Priorities: (1) an unsupported claim in their latest answer — quote it and ask how they know; (2) an unexplained trade-off; (3) an uncovered rubric point. ${q.round === 'coding' ? 'For coding, probe how they spotted the pattern from the constraints, why the approach is correct, which edge cases matter, and how they derived BOTH time and space complexity. ' : ''}${story ? 'They are using a saved story: probe it from an angle not yet covered (ownership, decision, trade-off, substantiated outcome, what they would change). ' : ''}${q.persona ? `Stay in character as ${q.persona}. ` : ''}If the answer already covers the rubric well, move on. JSON: {"action": "followup" | "next", "text": "<follow-up, spoken style, max 45 words>", "probe": "<rubric skill id, or 'claim' or 'tradeoff'>"}`,
+          getSettings().model,
+        );
+        return out.action === 'followup' && out.text ? { text: String(out.text), probe: String(out.probe || 'ai') } : null;
+      },
+      () => demoFollowup(s, q, text, story),
+    );
+    next = r.value;
+    source = r.source;
+  }
+  recordStoryUse(story, s, q);
+  if (next) {
+    s.followups[q.id] = asked + 1;
+    s.probesAsked[q.id] = [...(s.probesAsked[q.id] || []), next.probe];
+    s.turns.push(turn({ who: 'interviewer', kind: 'followup', text: next.text, questionId: q.id, persona: personaFor(q), source }));
+  } else {
+    advance(s);
+  }
+  return save(s);
+}
+
+function recordStoryUse(story: Story | undefined, s: Session, q: Question) {
+  if (!story) return;
+  if (!story.usedIn.some((u) => u.sessionId === s.id && u.questionId === q.id)) {
+    story.usedIn.push({ sessionId: s.id, questionId: q.id, ts: Date.now() });
+    store.put('stories', story.id, story);
+  }
+}
+
+export function nextQuestion(id: string): Session {
+  const s = store.get<Session>('sessions', id);
+  if (!s || s.status !== 'active') throw new Error('Session not active');
+  if (s.phase === 'question') advance(s);
+  return save(s);
+}
+
+export async function requestHint(id: string): Promise<Session> {
+  const s = store.get<Session>('sessions', id);
+  if (!s || s.status !== 'active') throw new Error('Session not active');
+  if (s.mode !== 'coaching') throw new Error('Hints are only available in Coaching mode');
+  const q = currentQuestion(s);
+  if (!q) throw new Error('No active question');
+  const prev = s.hints.filter((h) => h.questionId === q.id);
+  const level = Math.min(4, prev.length + 1);
+  if (prev.length >= 4) {
+    s.turns.push(turn({ who: 'coach', kind: 'hint', text: 'You have seen the full explanation. Try a clean answer in your own words, then move on.', questionId: q.id }));
+    return save(s);
+  }
+  if (level === 4) {
+    // Retry before explanation: require an answer after the last hint.
+    const lastHintTs = prev[prev.length - 1]?.ts || 0;
+    const retried = s.turns.some((t) => t.who === 'candidate' && t.questionId === q.id && t.ts > lastHintTs);
+    if (!retried) {
+      s.turns.push(turn({ who: 'coach', kind: 'hint', text: 'Try once more using the last hint first — after that attempt I can show the full explanation.', questionId: q.id }));
+      return save(s);
+    }
+  }
+  const kinds: HintKind[] = ['nudge', 'pattern', 'strategy', 'explanation'];
+  const kind = kinds[level - 1];
+  const problem = q.problemId ? CODING_MAP[q.problemId] : undefined;
+  const instructions: Record<number, string> = {
+    1: 'Give a small nudge (one or two sentences, ideally a guiding question). Do NOT name the algorithm or pattern and do NOT give the answer.',
+    2: problem
+      ? `Name the DSA pattern and which constraint points to it, in two sentences. Reference: ${problem.pattern}`
+      : 'Name the single most important area their answer is missing and why it matters, in two sentences.',
+    3: problem
+      ? `Give the implementation strategy in 2-3 sentences, no code. Reference: ${problem.strategy}`
+      : 'Give a structure for a strong answer (3-5 short bullet-like phrases), without writing the answer for them.',
+    4: 'Give the full explanation of a strong answer, concisely (max 120 words), based on the reference outline.',
+  };
+  const { value, source } = await withFallback(
+    s,
+    async () => {
+      const r = await callClaude(system(s) + ' You are in COACHING mode.', `${context(s, q)}\n\nTASK (hint level ${level}/4): ${instructions[level]} JSON: {"text": "..."}`, getSettings().model);
+      return String(r.text);
+    },
+    () => demoHint(s, q, level),
+  );
+  s.hints.push({
+    questionId: q.id,
+    level,
+    kind,
+    namedPattern: !!problem && level >= 2,
+    gaveStrategy: !!problem && level >= 3,
+    ts: Date.now(),
+  });
+  const label = { nudge: 'Hint (nudge)', pattern: problem ? 'Hint (pattern named)' : 'Hint (focus area)', strategy: problem ? 'Hint (implementation strategy)' : 'Hint (structure)', explanation: 'Explanation' }[kind];
+  s.turns.push(turn({ who: 'coach', kind: 'hint', text: `${label}: ${value}`, questionId: q.id, hintLevel: level, hintKind: kind, source }));
+  return save(s);
+}
+
+// ── Grading ────────────────────────────────────────────────────────────
+const ROUND_CRITERIA: Record<RoundType, string> = {
+  recruiter: 'Technical accuracy = factual, consistent career facts and realistic logistics. Reasoning = clear motivation and fit argument. Clarity = concise, under 2 minutes per answer.',
+  coding: 'Technical accuracy = working, correct code (test results count heavily) and correct complexity. Reasoning = spotting the pattern from constraints, correctness argument, edge cases, deriving time AND space complexity. Clarity = clarifying first and thinking aloud.',
+  technical: 'Technical accuracy = correct fundamentals and production realism. Reasoning = trade-offs, debugging method, evidence. Clarity = structured, headline first.',
+  system_design: 'Technical accuracy = sound architecture, data model, failure handling. Reasoning = requirements-driven choices and explicit trade-offs. Clarity = drove the discussion, clear structure.',
+  project: 'Technical accuracy = credible technical depth of their own work. Reasoning = how decisions were made and outcomes substantiated. Clarity = clear separation of "I" vs "we".',
+  behavioral: 'Technical accuracy = the story directly answers the competency asked. Reasoning = reflection and judgment. Clarity = STAR structure, concise, first person.',
+  customer: 'Technical accuracy = sound discovery, success metrics and rollout. Reasoning = trade-offs and risk. Clarity = tailoring the message to engineering lead vs business sponsor.',
+};
+
+async function aiGrade(s: Session): Promise<Omit<Feedback, 'createdProgressIds' | 'retestOutcome'>> {
+  const qs = s.plan.map((id) => getQuestion(id)!).filter((q) => answersFor(s, q.id).length || (q.round === 'coding' && s.artifacts.code));
+  const line = (t: Turn) => {
+    const head = `${t.who.toUpperCase()}${t.hintKind ? ` [${t.hintKind}]` : ''}${t.viaVoice ? ' [spoken; browser speech-to-text, may contain misheard words]' : ''}`;
+    const w = t.audio?.whisper;
+    const verbatim = w?.status === 'done' && w.text ? `\n  VERBATIM (local Whisper, fillers kept): ${w.text}` : '';
+    return `${head}: ${t.text}${verbatim}`;
+  };
+  const blocks = qs.map((q) => {
+    const ts = s.turns.filter((t) => t.questionId === q.id);
+    return `QUESTION [${q.id}]: ${q.prompt}\nRUBRIC: ${rubricFor(q).map((p) => `${p.skill} = ${p.label}`).join('; ')}\nREFERENCE OUTLINE: ${q.outline}\nTRANSCRIPT:\n${ts.map(line).join('\n')}`;
+  });
+  const delivery = deliveryAnswers(s);
+  const answered = s.plan.filter((id) => answersFor(s, id).length).length;
+  const extras: string[] = [];
+  if (s.round === 'coding' && s.artifacts.code) {
+    const r = s.artifacts.lastRun;
+    extras.push(`FINAL CODE:\n${s.artifacts.code.slice(0, 6000)}\nTEST RESULT: ${r ? (r.compiled ? `${r.passed}/${r.total} passed` : 'did not compile') : 'never run'}`);
+  }
+  if (s.round === 'system_design') extras.push(`DESIGN WORK:\n${JSON.stringify(s.artifacts.design || {}).slice(0, 4000)}\nSKETCH: ${JSON.stringify(s.artifacts.sketch || {}).slice(0, 1500)}`);
+  if (s.round === 'customer' && s.artifacts.briefNotes) extras.push(`BRIEF NOTES:\n${s.artifacts.briefNotes.slice(0, 2000)}`);
+  const closing = s.turns.filter((t) => t.who === 'candidate' && !t.questionId).map((t) => t.text).join(' ');
+  const spoken = s.turns.some((t) => t.viaVoice);
+  const prompt = [
+    `ROLE: ${ROLE_LABELS[s.role]}. ROUND: ${ROUND_LABELS[s.round]}. MODE: ${s.mode}.`,
+    s.jd ? `JOB DESCRIPTION (excerpt): ${s.jd.slice(0, 2000)}` : '',
+    `CANDIDATE BACKGROUND NOTES: ${getSettings().background}`,
+    `CRITERIA FOR THIS ROUND: ${ROUND_CRITERIA[s.round]}`,
+    s.targetSkill ? `This session targets the skill "${s.targetSkill}" (${SKILLS[s.targetSkill]?.label}). Be strict on those rubric points.` : '',
+    `HELP RECEIVED: ${helpSummary(s)}`,
+    answered < s.plan.length
+      ? `PARTIAL ROUND: the candidate ended early and answered ${answered} of ${s.plan.length} planned questions. Grade only what was answered, say clearly that the verdict is provisional, and do not penalise questions that were never asked.`
+      : '',
+    spoken
+      ? 'SPOKEN ANSWERS: answers marked [spoken] were transcribed by browser speech recognition, which often mishears technical terms (e.g. "DV" for "DB"). Do NOT penalise transcription errors or odd words that are plausibly misheard; judge clarity on structure, directness and whether a listener could follow the point. If a VERBATIM transcript is present, prefer it for what was actually said.'
+      : '',
+    ...blocks,
+    ...extras,
+    delivery.length
+      ? `DELIVERY METRICS (measured from recordings; rough norms: 130-160 wpm, under 5 fillers/min, pitch variation above ~2 semitones is not monotone):\n${delivery
+          .map((d, i) => `Answer ${i + 1}: ${d.durationSec}s, ${d.wpm ?? '?'} wpm, thinking ${d.thinkingSec ?? '?'}s, fillers/min ${d.fillersPerMin ?? 'not measured'}, long pauses ${d.longPauses}, pitch variation ${d.pitchVarSemitones ?? '?'} st, trailing off ${d.trailingOff}`)
+          .join('\n')}`
+      : '',
+    s.reachedClosing ? `CANDIDATE'S QUESTIONS FOR THE INTERVIEWER: ${closing || '(none)'}` : 'The round ended before the "questions for the interviewer" stage; do not comment on it.',
+    `TASK: Grade the round. Mark a rubric point met ONLY if the candidate's own words or work demonstrate it, and give a short exact quote as evidence (or "Not addressed"). Scores are 1-4 where 4 = strong hire at this level. Choose up to 2 improvements with the biggest impact; each must use one of the rubric skill ids above, quote the candidate, say concretely what was missing, and give a short retry or drill. Be direct and concise. Do not invent anything the candidate did not say.
+JSON:
+{"summary": "<2 sentences>", "signal": "Strong hire|Lean hire|Lean no hire|No hire",
+ "technical": {"score": 1, "why": "..."}, "reasoning": {"score": 1, "why": "..."}, "clarity": {"score": 1, "why": "..."},
+ "perQuestion": [{"questionId": "...", "points": [{"skill": "...", "met": true, "evidence": "..."}]}],
+ "improvements": [{"skill": "...", "questionId": "...", "missing": "...", "quote": "...", "drill": "..."}],
+ "interviewerQuestions": "<one sentence on the questions they asked at the end, or empty string if that stage was not reached>"${delivery.length ? `,
+ "delivery": {"score": 1, "why": "<how they sounded: pace, fillers, pauses, structure of spoken answers>", "tips": ["<max 2 concrete speaking tips>"]}` : ''}}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  const r = await callClaude(
+    'You are a calibrated, strict interview grader. Ground every judgment in quoted evidence from the candidate. Respond with a single JSON object only.',
+    prompt,
+    getSettings().model,
+    150000,
+  );
+
+  // Validate and merge with deterministic structure.
+  const base = questionResults(s);
+  const perQuestion = base.map((bq) => {
+    const aq = (r.perQuestion || []).find((x: any) => x.questionId === bq.questionId);
+    return {
+      ...bq,
+      points: bq.points.map((bp) => {
+        const ap = aq?.points?.find((p: any) => p.skill === bp.skill);
+        return ap ? { ...bp, met: !!ap.met, evidence: String(ap.evidence || (ap.met ? '' : 'Not addressed.')) } : bp;
+      }),
+    };
+  });
+  const dim = (d: any, fallback: string) => ({ score: Math.max(1, Math.min(4, Math.round(Number(d?.score) || 1))), why: String(d?.why || fallback) });
+  const signals = ['Strong hire', 'Lean hire', 'Lean no hire', 'No hire'];
+  const improvements = (r.improvements || [])
+    .filter((i: any) => SKILLS[i.skill])
+    .slice(0, 2)
+    .map((i: any) => ({
+      skill: i.skill,
+      skillLabel: SKILLS[i.skill].label,
+      questionId: getQuestion(i.questionId) ? i.questionId : qs[0]?.id,
+      missing: String(i.missing || ''),
+      quote: String(i.quote || answersFor(s, i.questionId).join(' ').slice(0, 260) || 'No answer recorded.'),
+      drill: String(i.drill || SKILLS[i.skill].drill),
+    }));
+  return {
+    source: 'ai',
+    summary: String(r.summary || ''),
+    signal: signals.includes(r.signal) ? r.signal : 'Lean no hire',
+    technical: dim(r.technical, ''),
+    reasoning: dim(r.reasoning, ''),
+    clarity: dim(r.clarity, ''),
+    perQuestion,
+    improvements,
+    pacing: pacingNotes(s),
+    interviewerQuestions: s.reachedClosing && r.interviewerQuestions ? String(r.interviewerQuestions) : undefined,
+    helpSummary: helpSummary(s),
+    aiDelivery: r.delivery,
+  } as any;
+}
+
+export async function endSession(id: string): Promise<Session> {
+  const s = store.get<Session>('sessions', id);
+  if (!s) throw new Error('Not found');
+  if (s.status === 'completed') return s;
+  s.endedAt = Date.now();
+  const feedback = await grade(s);
+
+  // Retest / targeted drill outcome.
+  if (s.progressItemId && s.targetSkill) {
+    const pts = feedback.perQuestion.flatMap((q) => q.points.filter((p) => p.skill === s.targetSkill));
+    let passed = pts.length > 0 && pts.every((p) => p.met);
+    let reason = pts.length ? `${pts.filter((p) => p.met).length}/${pts.length} “${SKILLS[s.targetSkill].label}” rubric points met` : 'The target skill was not assessed (no answer).';
+    if (s.round === 'coding') {
+      const run = s.artifacts.lastRun;
+      const testsOk = !!run && run.ok;
+      passed = passed && testsOk;
+      reason += testsOk ? '; all tests pass' : '; tests not passing';
+    }
+    const independent = s.mode === 'mock' && s.hints.length === 0 && s.coachNotes === 0;
+    reason += independent ? '; no hints or coaching.' : '; help was used, so it does not count as independent.';
+    feedback.retestOutcome = { itemId: s.progressItemId, skill: s.targetSkill, passed, independent, reason };
+  }
+
+  s.feedback = feedback;
+  s.status = 'completed';
+  s.phase = 'done';
+  feedback.createdProgressIds = applyFeedbackToProgress(s);
+  return finishLoop(s);
+}
+
+/** Wait (bounded) for this session's Whisper jobs, then grade with AI or demo rules. */
+async function grade(s: Session): Promise<Feedback> {
+  const pending = pendingFor(path.join(path.dirname(store.file), 'audio', s.id) + path.sep);
+  if (pending.length) await Promise.race([Promise.all(pending), new Promise((r) => setTimeout(r, 5 * 60_000))]);
+  const { value } = await withFallback(s, () => aiGrade(s), () => demoGrade(s));
+  const { aiDelivery, ...rest } = value as any;
+  const feedback: Feedback = { ...rest, createdProgressIds: [] };
+  const answered = s.plan.filter((id) => answersFor(s, id).length).length;
+  if (answered < s.plan.length) {
+    feedback.partial = { answered, total: s.plan.length };
+    if (!/provisional|partial/i.test(feedback.summary))
+      feedback.summary = `Partial round (${answered} of ${s.plan.length} questions answered) — provisional verdict. ${feedback.summary}`;
+  }
+  const delivery = ruleDelivery(s);
+  if (delivery) {
+    if (aiDelivery?.score) {
+      delivery.score = { score: Math.max(1, Math.min(4, Math.round(Number(aiDelivery.score) || delivery.score!.score))), why: String(aiDelivery.why || delivery.score!.why) };
+      for (const tip of (aiDelivery.tips || []).slice(0, 2)) delivery.notes.unshift(String(tip));
+    }
+    feedback.delivery = delivery;
+  }
+  return feedback;
+}
+
+/** Re-grade a completed session with the current grader (e.g. after grading improvements). */
+export async function regradeSession(id: string): Promise<Session> {
+  const s = store.get<Session>('sessions', id);
+  if (!s || s.status !== 'completed') throw new Error('Only completed sessions can be re-graded');
+  const old = s.feedback;
+  const feedback = await grade(s);
+  if (s.progressItemId && s.targetSkill && old?.retestOutcome) {
+    const pts = feedback.perQuestion.flatMap((q) => q.points.filter((p) => p.skill === s.targetSkill));
+    feedback.retestOutcome = { ...old.retestOutcome, passed: pts.length > 0 && pts.every((p) => p.met) && (s.round !== 'coding' || !!s.artifacts.lastRun?.ok) };
+  }
+  s.feedback = feedback;
+  feedback.createdProgressIds = applyFeedbackToProgress(s);
+  return save(s);
+}
+
+function finishLoop(s: Session): Session {
+
+  if (s.loopId) {
+    const loop = store.get<Loop>('loops', s.loopId);
+    if (loop && s.loopRoundIndex !== undefined && loop.rounds[s.loopRoundIndex]) {
+      loop.rounds[s.loopRoundIndex].status = 'done';
+      loop.rounds[s.loopRoundIndex].sessionId = s.id;
+      if (loop.rounds.every((r) => r.status === 'done' || r.status === 'skipped')) loop.status = 'completed';
+      store.put('loops', loop.id, loop);
+    }
+  }
+  return save(s);
+}
+
+export function updateArtifacts(id: string, patch: Partial<Session['artifacts']>): Session {
+  const s = store.get<Session>('sessions', id);
+  if (!s) throw new Error('Not found');
+  s.artifacts = { ...s.artifacts, ...patch };
+  return save(s);
+}
+
+export { matchPoint };
