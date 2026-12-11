@@ -171,7 +171,7 @@ All model calls go through `callModel` in `server/engine/llm.ts`, which routes t
 | Google Gemini | `providers/gemini.ts` | REST `generateContent`; JSON mode except when grounding | Google Search grounding |
 | OpenAI-compatible | `providers/openai.ts` | REST `/chat/completions` (Groq, OpenRouter, Ollama, …) | None |
 
-API keys live in the settings record in `data/db.json` or in environment variables. `server/settings.ts` strips them from every response to the browser and from exports.
+API keys live in the settings record in `data/db.json` or in environment variables (`GEMINI_API_KEY`, `OPENAI_COMPAT_API_KEY`, `ANTHROPIC_API_KEY`); a saved key takes priority. `server/settings.ts` strips them from every response to the browser and from exports. For getting and saving a key, see the [README](../README.md#getting-a-free-key-and-saving-it).
 
 Every AI call in the interview flow is wrapped in `withFallback`. If the session is in demo mode, or the call throws (including a provider rate limit) or returns unusable JSON, the matching rule-based function in `demo.ts` runs instead and the turn is labelled with its source (`ai` or `demo`). An interview never stops because of an AI failure.
 

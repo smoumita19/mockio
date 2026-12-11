@@ -25,6 +25,41 @@ Choose one under **Settings → AI provider**:
 | **OpenAI-compatible**: Groq, OpenRouter, Ollama | Free tiers with rate limits, or free and local with Ollama | No |
 | **Anthropic API key** | Pay per use, no subscription | Yes |
 
+#### Getting a free key and saving it
+
+The app has no built-in keys: each key belongs to your own account and its free quota, and keys must never be committed to the repo.
+
+**Google Gemini (free tier, with web search)**
+
+1. Go to [Google AI Studio → API keys](https://aistudio.google.com/apikey) and sign in with a Google account.
+2. Click **Create API key** and copy it.
+3. In the app, open **Settings → AI provider**, choose **Google Gemini API** and paste the key into **API key**.
+4. Click **Load available models** and pick one (for example a "flash" model; they are fast and in the free tier).
+5. Click **Save**, then **Test connection**.
+
+**Groq (free tier, very fast, no web search)**
+
+1. Go to the [Groq console → API keys](https://console.groq.com/keys), sign up and click **Create API key**. Copy it.
+2. In **Settings → AI provider**, choose **OpenAI-compatible** and click the **Groq** preset (this fills in the base URL).
+3. Paste the key, click **Load available models**, pick a model, then **Save** and **Test connection**.
+
+**OpenRouter** works the same way: create a key at [openrouter.ai/keys](https://openrouter.ai/keys), choose the **OpenRouter** preset, and pick a model whose name ends in `:free`.
+
+**Anthropic API (paid per use):** create a key in the [Anthropic Console](https://console.anthropic.com/settings/keys), choose **Anthropic API key**, paste it, pick a model, **Save** and **Test connection**.
+
+**Alternative: environment variables.** Instead of saving the key in the app, set it in your shell before starting the server, and the app picks it up:
+
+```bash
+export GEMINI_API_KEY="your-key"           # Gemini (GOOGLE_API_KEY also works)
+export OPENAI_COMPAT_API_KEY="your-key"    # Groq / OpenRouter
+export ANTHROPIC_API_KEY="your-key"        # Anthropic API
+npm start
+```
+
+You still choose the provider and model in Settings; the key field then shows "from environment". A key saved in the app takes priority over the environment variable.
+
+To change or remove a key, type a new one over it, or click **Remove key**.
+
 Keys are stored only in `data/db.json` on your machine (git-ignored), are never sent back to the browser, and are left out of exports. You can also set `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `OPENAI_COMPAT_API_KEY` in the environment instead. On Gemini's free tier, Google may use prompts to improve its products, so your answers and background notes would be sent there.
 
 If no provider is configured, or **Force demo mode** is on, the app runs in **demo mode**: seeded questions, rule-based follow-ups and keyword-rubric grading. If a single AI call fails (for example a free-tier rate limit), that turn falls back to demo logic, so an interview never stops. **Test connection** checks the chosen provider.
