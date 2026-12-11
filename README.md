@@ -138,3 +138,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit together
 - `server/engine/trends.ts`: per-session scores, delivery metrics and skill hit rates over time
 - `server/codeRunner.ts`: runs Java, Python and JavaScript solutions against the tests (local toolchains, timeouts)
 - `web/`: React UI (Practice, Interview room, Review, My Progress, Story bank, Settings)
+
+## License
+
+[MIT](LICENSE)

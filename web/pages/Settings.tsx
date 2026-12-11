@@ -96,7 +96,7 @@ export default function SettingsPage() {
         {ai.active !== 'ai' && <small className="muted">Needs an AI provider (above).</small>}
         {settings.jd && <small className="muted" style={{ display: 'block', marginTop: 4 }}>Your saved job description is used to tailor them.</small>}
 
-        <div className="section-title">AI-generated questions in your bank ({bank.length})</div>
+        <div className="section-title">Questions added to your bank ({bank.length})</div>
         {!bank.length ? (
           <p className="muted" style={{ margin: 0 }}>None yet.</p>
         ) : (

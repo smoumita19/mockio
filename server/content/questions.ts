@@ -31,9 +31,9 @@ export const QUESTIONS: Question[] = [
   {
     id: 'rec-career', roles: ALL, round: 'recruiter', difficulty: 1,
     prompt: 'Walk me through your career so far, and why you are looking at this kind of role now.',
-    skills: ['career-story', ['ownership', ['quartz', 'fastapi', 'azure', 'spring']], 'motivation-fit'],
+    skills: ['career-story', ['ownership', ['built', 'owned', 'led', 'designed', 'shipped']], 'motivation-fit'],
     nudge: 'Think of it as three beats: where you started, what you do now, why this role is the next step.',
-    outline: 'Under 2 minutes: [N] years in Java/Spring Boot backend work; the systems you personally built (e.g. Example Co scheduling with Quartz, Entra ID/RBAC, AI summaries); recent Azure OpenAI work; why this role is the logical next step. End on what you want next, not on your past.',
+    outline: 'Under 2 minutes: your years of experience and main stack; two or three systems you personally built and what each did; your most recent, most relevant work; why this role is the logical next step. End on what you want next, not on your past.',
   },
   {
     id: 'rec-recent', roles: ALL, round: 'recruiter', difficulty: 1,
@@ -320,27 +320,27 @@ export const QUESTIONS: Question[] = [
 
   // ───────────── Project / hiring manager ─────────────
   {
-    id: 'proj-example-scheduling', roles: ALL, round: 'project', difficulty: 2,
-    prompt: 'Tell me about a scheduling feature you owned. What exactly did you own, and what was the hardest technical decision?',
-    skills: ['ownership', ['decisions', ['quartz', 'chose', 'considered']], 'tradeoffs', 'evidence'],
-    nudge: 'Pick one decision, for example how scheduling and notifications fit together, and walk through the options.',
+    id: 'proj-owned-feature', roles: ALL, round: 'project', difficulty: 2,
+    prompt: 'Tell me about a feature or service you owned end to end. What exactly did you own, and what was the hardest technical decision?',
+    skills: ['ownership', ['decisions', ['chose', 'considered', 'option', 'instead']], 'tradeoffs', 'evidence'],
+    nudge: 'Pick one decision and walk through the options you considered.',
     outline: 'Context in one sentence; your scope (only what you truly owned); one decision with options considered, criteria, and the choice; the trade-off you accepted; what you can substantiate about the outcome (or say what you did not measure).',
     storyPrompt: true,
   },
   {
-    id: 'proj-real-estate-ai', roles: ALL, round: 'project', difficulty: 2, tags: ['ai', 'llm', 'rag'],
+    id: 'proj-ai-feature', roles: ALL, round: 'project', difficulty: 2, tags: ['ai', 'llm', 'rag'],
     prompt: 'Walk me through an AI or LLM feature you built. How did you decide on the architecture, and how did you know it was working?',
-    skills: ['ownership', ['decisions', ['fastapi', 'ai search', 'azure openai', 'app service']], ['evidence', ['eval', 'tested', 'feedback']], 'tradeoffs'],
+    skills: ['ownership', ['decisions', ['model', 'retrieval', 'prompt', 'api', 'hosting']], ['evidence', ['eval', 'tested', 'feedback']], 'tradeoffs'],
     nudge: 'Separate "why this architecture" from "how I judged quality".',
-    outline: 'Problem and users; your part; architecture choices (FastAPI, Azure OpenAI, Azure AI Search, App Service) and why vs alternatives; how quality was judged (test questions, user feedback) and what you did not get to measure; what you would change.',
+    outline: 'Problem and users; your part; architecture choices (model, retrieval, serving, hosting) and why vs alternatives; how quality was judged (test questions, user feedback) and what you did not get to measure; what you would change.',
     storyPrompt: true,
   },
   {
-    id: 'proj-entra-rbac', roles: ALL, round: 'project', difficulty: 2, tags: ['entra', 'auth', 'security'],
-    prompt: 'How did you implement Microsoft Entra ID login and role-based access in a system you worked on, and what did you get wrong the first time?',
+    id: 'proj-auth-roles', roles: ALL, round: 'project', difficulty: 2, tags: ['auth', 'security', 'sso'],
+    prompt: 'How did you implement login and role-based access in a system you worked on, and what did you get wrong the first time?',
     skills: ['ownership', ['decisions', ['roles', 'claims', 'groups', 'rbac']], ['auth', ['token', 'claims', 'roles']], 'reflection'],
-    nudge: 'Explain how a role in Entra becomes a permission check in your code.',
-    outline: 'Your scope; how tokens were validated and how Entra roles/groups mapped to app permissions; where checks were enforced (endpoint vs service layer); one thing that broke or had to change, and what you learned.',
+    nudge: 'Explain how a role from the identity provider becomes a permission check in your code.',
+    outline: 'Your scope; how tokens were validated and how identity-provider roles or groups mapped to app permissions; where checks were enforced (endpoint vs service layer); one thing that broke or had to change, and what you learned.',
     storyPrompt: true,
   },
   {
@@ -360,8 +360,8 @@ export const QUESTIONS: Question[] = [
     storyPrompt: true,
   },
   {
-    id: 'proj-job-engine', roles: ALL, round: 'project', difficulty: 2,
-    prompt: 'Tell me about your side project side project. Why did you build it, and what did it teach you?',
+    id: 'proj-side-project', roles: ALL, round: 'project', difficulty: 2,
+    prompt: 'Tell me about a side project you built. Why did you build it, and what did it teach you?',
     skills: [['decisions', ['design', 'chose', 'lease', 'queue']], 'tradeoffs', ['evidence', ['tested', 'benchmark', 'load test']], 'reflection'],
     nudge: 'What question were you trying to answer by building it?',
     outline: 'Motivation; the core design choices (scheduling, leasing, retries); how you tested it (be precise about what was actually measured); the most surprising lesson; how it changed how you think about production systems.',

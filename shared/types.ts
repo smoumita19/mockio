@@ -404,7 +404,7 @@ export interface Profile {
 /** Where an AI-written question came from. */
 export interface GeneratedMeta {
   at: number;
-  by: 'web' | 'jd' | 'ai';
+  by: 'web' | 'jd' | 'ai' | 'custom';
   company?: string;
   profileId?: string;
   basis: string;

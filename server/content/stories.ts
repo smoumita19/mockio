@@ -1,6 +1,6 @@
-// Starter story notes from the user's background. Deliberately sparse:
-// no invented metrics, responsibilities or outcomes — prompts ask the user
-// to fill in what they can substantiate.
+// Starter story templates for a new user. Deliberately sparse: no invented
+// metrics, responsibilities or outcomes — prompts ask the user to fill in
+// what they can substantiate. Users replace them with their own stories.
 import type { Story } from '../../shared/types.js';
 import { store, uid } from '../store.js';
 
@@ -9,64 +9,64 @@ const ASK_OUT = '(Fill in: what outcome can you substantiate? If you did not mea
 
 const STARTERS: Omit<Story, 'id' | 'usedIn' | 'updatedAt'>[] = [
   {
-    title: 'Example — assessment scheduling with Quartz',
-    source: 'Example Co',
-    situation: 'Assessment scheduling and notifications built with Quartz in a Java/Spring Boot backend.',
+    title: 'Example — a feature you owned end to end',
+    source: '(Company or project)',
+    situation: '(Fill in: what the feature or service did, and for whom.)',
     responsibility: ASK_OWN,
-    decision: '(Fill in: e.g. why Quartz, how jobs/notifications were structured.)',
+    decision: '(Fill in: the key technical decision and the options you considered.)',
     tradeoffs: '(Fill in: what you gave up or rejected.)',
     outcome: ASK_OUT,
-    tags: ['ownership', 'decisions', 'reliability', 'spring-boot'],
+    tags: ['ownership', 'decisions'],
   },
   {
-    title: 'Example — Microsoft Entra ID integration and RBAC',
-    source: 'Example Co',
-    situation: 'Login via Microsoft Entra ID and role-based access control.',
+    title: 'Example — a production problem you debugged',
+    source: '(Company or project)',
+    situation: '(Fill in: what broke, how you found out, and the impact.)',
     responsibility: ASK_OWN,
-    decision: '(Fill in: how roles/claims mapped to permissions; where checks live.)',
+    decision: '(Fill in: how you narrowed it down and what you changed.)',
+    tradeoffs: '(Fill in: quick fix vs proper fix.)',
+    outcome: ASK_OUT,
+    tags: ['debugging', 'reliability', 'ownership'],
+  },
+  {
+    title: 'Example — login, permissions or an integration',
+    source: '(Company or project)',
+    situation: '(Fill in: the system you connected or secured.)',
+    responsibility: ASK_OWN,
+    decision: '(Fill in: how roles or data mapped across systems; where checks live.)',
     tradeoffs: '(Fill in.)',
     outcome: ASK_OUT,
-    tags: ['auth', 'decisions', 'ownership'],
+    tags: ['auth', 'integrations', 'decisions'],
   },
   {
-    title: 'Example — AI-assisted summaries (FastAPI + Azure OpenAI)',
-    source: 'Example Co',
-    situation: 'AI-assisted summaries using FastAPI and Azure OpenAI.',
+    title: 'Example — an AI or LLM feature',
+    source: '(Company or project)',
+    situation: '(Fill in: what it did and which models or services it used.)',
     responsibility: ASK_OWN,
-    decision: '(Fill in: architecture and prompt/quality decisions.)',
+    decision: '(Fill in: architecture and how you judged quality.)',
     tradeoffs: '(Fill in.)',
     outcome: ASK_OUT,
     tags: ['applied-ai', 'decisions'],
   },
   {
-    title: 'AI assistant project',
-    source: 'AI assistant project',
-    situation: 'AI agent built with FastAPI, Azure OpenAI, Azure AI Search, deployed on Azure App Service.',
+    title: 'Example — a disagreement or mistake you learned from',
+    source: '(Company or project)',
+    situation: '(Fill in: the situation, briefly.)',
     responsibility: ASK_OWN,
-    decision: '(Fill in: why this architecture; retrieval choices.)',
+    decision: '(Fill in: what you did and why.)',
     tradeoffs: '(Fill in.)',
-    outcome: ASK_OUT,
-    tags: ['applied-ai', 'decisions', 'ownership'],
+    outcome: '(Fill in: the result, and what you do differently now.)',
+    tags: ['conflict', 'mistakes', 'reflection'],
   },
   {
-    title: 'side project (personal project)',
+    title: 'Example — a side project',
     source: 'Personal project',
-    situation: 'Personal project: a side project.',
+    situation: '(Fill in: what you built and why.)',
     responsibility: 'Personal project — sole author.',
-    decision: '(Fill in: scheduling, leasing, retry design.)',
+    decision: '(Fill in: the main design choices.)',
     tradeoffs: '(Fill in.)',
     outcome: '(Fill in: what you tested or learned — be precise about what was measured.)',
-    tags: ['decisions', 'reliability', 'reflection'],
-  },
-  {
-    title: 'side project (system design project)',
-    source: 'Personal project',
-    situation: 'Personal system design for side project.',
-    responsibility: 'Personal project — sole author.',
-    decision: '(Fill in.)',
-    tradeoffs: '(Fill in.)',
-    outcome: '(Fill in.)',
-    tags: ['decisions', 'sd-data-model'],
+    tags: ['decisions', 'reflection'],
   },
 ];
 

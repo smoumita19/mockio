@@ -1,6 +1,7 @@
 // Local, offline transcription with whisper.cpp. Produces a verbatim
 // transcript (fillers kept) with word timings for pace and pause analysis.
 // Jobs run one at a time so the old dual-core CPU stays responsive.
+import { getSettings } from './settings.js';
 import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,10 +39,17 @@ export function whisperStatus(refresh = false): WhisperStatus {
 }
 
 // Bias spelling toward interview vocabulary and keep disfluencies.
-const PROMPT =
+const BASE_PROMPT =
   "Um, so, uh, I think, like, the answer is... Java, Spring Boot, @Transactional, REST API, PostgreSQL, SQL, JPA, Hibernate, Kafka, Redis, Quartz, " +
   'Azure, Microsoft Entra ID, OAuth, OIDC, JWT, RBAC, FastAPI, Azure OpenAI, Azure AI Search, RAG, LLM, idempotency, concurrency, ' +
-  'thread pool, deadlock, isolation level, outbox, circuit breaker, Big O, O(n), hash map, sliding window, Example Co.';
+  'thread pool, deadlock, isolation level, outbox, circuit breaker, Big O, O(n), hash map, sliding window';
+
+/** Add the candidate's own proper nouns (project and company names) from their background notes. */
+function prompt(): string {
+  const notes = getSettings().background || '';
+  const names = [...new Set(notes.match(/\b[A-Z][a-zA-Z0-9]{2,}\b/g) || [])].filter((w) => !BASE_PROMPT.includes(w)).slice(0, 25);
+  return `${BASE_PROMPT}${names.length ? ', ' + names.join(', ') : ''}.`;
+}
 
 const FILLER_RE = /\b(um+|uh+|erm+|hmm+|ah+|you know|i mean|basically|actually|kind of|sort of|like)\b/gi;
 
@@ -73,7 +81,7 @@ function runOnce(wavPath: string): Promise<WhisperResult> {
   return new Promise((resolve) => {
     execFile(
       st.bin!,
-      ['-m', st.model!, '-f', wavPath, '-l', 'en', '-t', '4', '-oj', '-of', outBase, '-np', '--prompt', PROMPT],
+      ['-m', st.model!, '-f', wavPath, '-l', 'en', '-t', '4', '-oj', '-of', outBase, '-np', '--prompt', prompt()],
       { timeout: 10 * 60_000, maxBuffer: 8 << 20 },
       (err) => {
         try {
