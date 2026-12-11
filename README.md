@@ -14,17 +14,20 @@ npm start            # http://localhost:5174
 
 To work on the app with hot reload, run `npm run dev` instead.
 
-### AI interviewer (no API key needed)
+### AI provider
 
-The app calls the **Claude Code CLI** (`claude -p`), which uses your existing Claude login. Each interviewer turn counts toward your plan's usage limits. The app finds the CLI automatically:
+Choose one under **Settings → AI provider**:
 
-1. `CLAUDE_BIN`, if set
-2. `claude` on your PATH
-3. the binary bundled with the Claude Code VS Code / Cursor extension
+| Provider | Cost | Web search for fresh questions |
+|---|---|---|
+| **Claude Code CLI** (default) | Your paid Claude plan (Pro or Max); uses your existing login, no key | Yes |
+| **Google Gemini API** | Free tier with rate limits; key from Google AI Studio | Yes (Google Search) |
+| **OpenAI-compatible**: Groq, OpenRouter, Ollama | Free tiers with rate limits, or free and local with Ollama | No |
+| **Anthropic API key** | Pay per use, no subscription | Yes |
 
-If no CLI is found, or **Settings → Force demo mode** is on, the app runs in **demo mode**: seeded questions, rule-based follow-ups and keyword-rubric grading. A banner shows when demo mode is active. If a single AI call fails, that turn falls back to demo logic.
+Keys are stored only in `data/db.json` on your machine (git-ignored), are never sent back to the browser, and are left out of exports. You can also set `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `OPENAI_COMPAT_API_KEY` in the environment instead. On Gemini's free tier, Google may use prompts to improve its products, so your answers and background notes would be sent there.
 
-Use **Settings → Test connection** to check the CLI. Sonnet is the default model; Haiku is faster.
+If no provider is configured, or **Force demo mode** is on, the app runs in **demo mode**: seeded questions, rule-based follow-ups and keyword-rubric grading. If a single AI call fails (for example a free-tier rate limit), that turn falls back to demo logic, so an interview never stops. **Test connection** checks the chosen provider.
 
 ### Fresh questions (web search, company, JD)
 

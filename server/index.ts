@@ -8,7 +8,9 @@ import {
   saveAudio, audioPath, transcribeAudio, regradeSession,
 } from './engine/interview.js';
 import { whisperStatus } from './whisper.js';
-import { callClaude } from './engine/claude.js';
+import { callModel, listModels, webSearchAvailable } from './engine/llm.js';
+import { OPENAI_PRESETS } from './engine/providers/openai.js';
+import { publicSettings, saveSettings } from './settings.js';
 import { defaultLoop, getQuestion, briefFor, rubricFor } from './engine/bank.js';
 import { practiceNext, roundForSkill, hasFreshQuestion, recheckDue, ensureSchedule, isDue, reviewQueue } from './engine/progress.js';
 import { runCode, runtimes } from './codeRunner.js';
@@ -35,7 +37,7 @@ const wrap = (fn: (req: express.Request, res: express.Response) => any) => async
 seedStories();
 
 // ── Meta ───────────────────────────────────────────────────────────────
-app.get('/api/status', wrap(async () => ({ ai: aiStatus(), whisper: whisperStatus(true), settings: getSettings(), dataFile: store.file, runtimes: await runtimes() })));
+app.get('/api/status', wrap(async () => ({ ai: aiStatus(), whisper: whisperStatus(true), settings: publicSettings(), dataFile: store.file, runtimes: await runtimes() })));
 app.get('/api/skills', wrap(() => SKILLS));
 app.get('/api/profiles', wrap(() => PROFILES));
 
@@ -53,16 +55,23 @@ function startExtras(b: any) {
 }
 
 app.put('/api/settings', wrap((req) => {
-  const next: Settings = { ...getSettings(), ...req.body };
-  store.put('settings', 'main', next);
-  return { settings: next, ai: aiStatus() };
+  const PROVIDERS = ['claude-cli', 'anthropic', 'gemini', 'openai'];
+  if (req.body.provider !== undefined && !PROVIDERS.includes(req.body.provider)) throw new Error('Unknown AI provider');
+  saveSettings(req.body);
+  return { settings: publicSettings(), ai: aiStatus() };
 }));
 
 app.post('/api/ai/test', wrap(async () => {
   const t = Date.now();
-  const r = await callClaude('Respond with a single JSON object only.', 'Reply with {"ok": true, "msg": "<five word greeting>"}', getSettings().model, 60000);
-  return { ok: !!r.ok, msg: r.msg, ms: Date.now() - t };
+  const r = await callModel('Respond with a single JSON object only.', 'Reply with {"ok": true, "msg": "<five word greeting>"}', getSettings().model, 60000, { effort: 'low' });
+  const st = aiStatus();
+  return { ok: !!r.ok, msg: r.msg, ms: Date.now() - t, provider: st.provider, model: st.model };
 }));
+app.get('/api/ai/models', wrap(async (req) => {
+  const provider = String(req.query.provider || getSettings().provider || 'claude-cli') as any;
+  return listModels(provider);
+}));
+app.get('/api/ai/presets', wrap(() => OPENAI_PRESETS));
 
 // ── Sessions ───────────────────────────────────────────────────────────
 function decorate(s: Session) {
@@ -168,7 +177,7 @@ app.get('/api/questions/generated', wrap(() =>
 app.post('/api/questions/generate', wrap(async (req) => {
   const b = req.body;
   const settings = getSettings();
-  if (aiStatus().active !== 'ai') throw new Error('Generating questions needs the Claude CLI (demo mode is on).');
+  if (aiStatus().active !== 'ai') throw new Error('Generating questions needs an AI provider (demo mode is on).');
   if (!ROLES.includes(b.role)) throw new Error('Pick a role');
   if (!GENERATABLE.includes(b.round)) throw new Error('This round cannot be generated');
   const qs = await generateQuestions({
@@ -176,7 +185,7 @@ app.post('/api/questions/generate', wrap(async (req) => {
     round: b.round,
     count: Number(b.count) || 3,
     model: settings.model,
-    web: typeof b.web === 'boolean' ? b.web : settings.useWebSearch !== false,
+    web: (typeof b.web === 'boolean' ? b.web : true) && webSearchAvailable(settings),
     jd: b.jd || undefined,
     company: b.company || undefined,
     profileId: b.profileId,
@@ -332,12 +341,17 @@ app.delete('/api/stories/:id', wrap((req) => {
 // ── Backup ─────────────────────────────────────────────────────────────
 app.get('/api/export', (_req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="mockio-backup-${new Date().toISOString().slice(0, 10)}.json"`);
-  res.json(store.exportAll());
+  // API keys never leave the machine in a backup.
+  const data = store.exportAll();
+  if (data.settings?.main) delete (data.settings.main as Settings).apiKeys;
+  res.json(data);
 });
 app.post('/api/import', wrap((req) => {
   const d = req.body;
   if (!d || typeof d !== 'object' || !('sessions' in d)) throw new Error('Not a Mockio backup file');
+  const keys = getSettings().apiKeys; // keep this machine's keys across an import
   store.importAll(d);
+  if (keys) store.put('settings', 'main', { ...getSettings(), apiKeys: keys });
   return { ok: true };
 }));
 

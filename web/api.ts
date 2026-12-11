@@ -1,5 +1,5 @@
 import type {
-  AiStatus, AudioMetrics, GeneratedMeta, Language, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, WhisperResult, WhisperStatus,
+  AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, WhisperResult, WhisperStatus,
 } from '../shared/types';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -97,7 +97,9 @@ export const api = {
   status: () => req<{ ai: AiStatus; whisper: WhisperStatus; settings: Settings; dataFile: string; runtimes: Record<Language, boolean> }>('GET', '/api/status'),
   profiles: () => req<Profile[]>('GET', '/api/profiles'),
   saveSettings: (s: Partial<Settings>) => req<{ settings: Settings; ai: AiStatus }>('PUT', '/api/settings', s),
-  testAi: () => req<{ ok: boolean; msg: string; ms: number }>('POST', '/api/ai/test'),
+  testAi: () => req<{ ok: boolean; msg: string; ms: number; provider: ProviderId; model?: string }>('POST', '/api/ai/test'),
+  models: (provider: ProviderId) => req<{ id: string; label?: string }[]>('GET', `/api/ai/models?provider=${provider}`),
+  presets: () => req<{ id: string; label: string; baseUrl: string; keyUrl: string }[]>('GET', '/api/ai/presets'),
   skills: () => req<Record<string, { id: string; label: string; kind: string }>>('GET', '/api/skills'),
 
   sessions: () => req<SessionSummary[]>('GET', '/api/sessions'),

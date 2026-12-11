@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { api } from './api';
 import type { AiStatus, Settings, WhisperStatus } from '../shared/types';
+import { PROVIDER_SHORT } from '../shared/types';
 import Home from './pages/Home';
 import Room from './pages/Room';
 import Review from './pages/Review';
@@ -78,7 +79,7 @@ function App() {
         <span className="spacer" />
         {ai && (
           <a href="#/settings" className={`badge status-pill ${ai.active === 'ai' ? 'good' : 'warn'}`} title={ai.detail}>
-            {ai.active === 'ai' ? 'Claude connected' : 'Demo mode'}
+            {ai.active === 'ai' ? `${PROVIDER_SHORT[ai.provider]} connected` : 'Demo mode'}
           </a>
         )}
       </header>

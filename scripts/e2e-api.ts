@@ -279,7 +279,7 @@ async function main() {
   ok(entShare > startupShare, `enterprise style picks more transactions/reliability/SQL rubric points (${Math.round(entShare * 100)}% vs ${Math.round(startupShare * 100)}% under startup)`);
   await share('bigtech', boostOf('bigtech'));
   const fr = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock', fresh: true });
-  ok(fr.session.turns.some((t: any) => /need the Claude CLI|Using the question bank/i.test(t.text)) && !fr.session.fresh, 'fresh questions fall back to the bank in demo mode, with a note');
+  ok(fr.session.turns.some((t: any) => /need an AI provider|Using the question bank/i.test(t.text)) && !fr.session.fresh, 'fresh questions fall back to the bank in demo mode, with a note');
   await call('DELETE', `/api/sessions/${fr.session.id}`);
   const gen = await fetch(BASE + '/api/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'backend', round: 'technical', count: 1 }) });
   ok(gen.status === 400, 'generate endpoint refuses in demo mode');
@@ -326,9 +326,61 @@ async function main() {
   const badRetry = await fetch(BASE + `/api/sessions/${fq.session.id}/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ questionId: 'not-in-session' }) });
   ok(badRetry.status === 400, 'retry refuses a question that was not in the session');
 
-  // 17. Optional: one real Claude-backed drill.
+  // 17. Provider settings: keys stay server-side; an OpenAI-compatible endpoint drives a real session.
+  console.log('\n17. AI providers: key handling and an OpenAI-compatible endpoint (local fake, no cost)');
+  const bad = await fetch(BASE + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: 'nope' }) });
+  ok(bad.status === 400, 'unknown provider is rejected');
+  let st = await call('PUT', '/api/settings', { provider: 'gemini', apiKeys: { gemini: 'test-gemini-key-123456789' } });
+  ok(st.ai.provider === 'gemini' && st.ai.available && st.ai.webSearch, 'Gemini provider is available once a key is saved, with web search');
+  ok(!('apiKeys' in st.settings) && st.settings.apiKeysSet?.gemini === '…6789', `key is masked in responses (${st.settings.apiKeysSet?.gemini})`);
+  const exported = await (await fetch(BASE + '/api/export')).text();
+  ok(!exported.includes('test-gemini-key'), 'API keys are not included in exports');
+  st = await call('PUT', '/api/settings', { apiKeys: { gemini: '' } });
+  ok(!st.ai.available && !st.settings.apiKeysSet?.gemini, 'removing the key turns the provider off');
+
+  const http = await import('node:http');
+  let fakeCalls = 0;
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url?.endsWith('/models')) return res.end(JSON.stringify({ data: [{ id: 'fake-small' }, { id: 'fake-large' }] }));
+      fakeCalls++;
+      const prompt = JSON.parse(body).messages[1].content as string;
+      const reply = /five word greeting/.test(prompt)
+        ? { ok: true, msg: 'hello from the fake model' }
+        : /Decide whether to ask ONE follow-up/.test(prompt)
+          ? { action: 'followup', text: 'Fake follow-up: how would you measure that?', probe: 'evidence' }
+          : { summary: 'Fake grade.', signal: 'Lean hire', technical: { score: 3, why: 'ok' }, reasoning: { score: 3, why: 'ok' }, clarity: { score: 3, why: 'ok' }, perQuestion: [], improvements: [], nextActions: ['Lead with the headline.'], text: 'Fake reply.' };
+      res.end(JSON.stringify({ choices: [{ message: { content: '```json\n' + JSON.stringify(reply) + '\n```' }, finish_reason: 'stop' }] }));
+    });
+  });
+  await new Promise<void>((r) => fake.listen(5298, '127.0.0.1', () => r()));
+  st = await call('PUT', '/api/settings', { provider: 'openai', openaiBaseUrl: 'http://127.0.0.1:5298/v1', providerModels: { openai: 'fake-small' }, forceDemo: false });
+  ok(st.ai.active === 'ai' && st.ai.provider === 'openai' && !st.ai.webSearch, 'OpenAI-compatible provider active (no web search)');
+  const listed = await call('GET', '/api/ai/models?provider=openai');
+  ok(listed.map((m: any) => m.id).join(',') === 'fake-large,fake-small', 'models are listed from the endpoint');
+  const t1 = await call('POST', '/api/ai/test');
+  ok(t1.ok && t1.model === 'fake-small', `test connection: "${t1.msg}"`);
+  const pv = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock' });
+  ok(!pv.session.demo, 'session uses the configured provider');
+  const pv1 = await call('POST', `/api/sessions/${pv.session.id}/answer`, { text: 'It improved latency a lot.' });
+  ok(pv1.session.turns.at(-1).source === 'ai' && /Fake follow-up/.test(pv1.session.turns.at(-1).text), 'follow-up comes from the provider');
+  const pvEnd = await completeRound(pv.session.id, () => 'Answer.', 6);
+  ok(pvEnd.session.feedback.source === 'ai' && pvEnd.session.feedback.summary === 'Fake grade.' && pvEnd.session.feedback.perQuestion.every((q: any) => q.modelAnswer), 'graded by the provider, with structure and model answers filled in');
+  fake.close();
+  st = await call('PUT', '/api/settings', { provider: 'openai' });
+  const down = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock' });
+  const down1 = await call('POST', `/api/sessions/${down.session.id}/answer`, { text: 'Some answer.' });
+  ok(down1.session.turns.at(-1).source === 'demo', 'provider unreachable → the turn falls back to the demo interviewer');
+  await call('DELETE', `/api/sessions/${down.session.id}`);
+  ok(fakeCalls >= 4, `${fakeCalls} calls reached the provider`);
+  await call('PUT', '/api/settings', { provider: 'claude-cli', forceDemo: true });
+
+  // 18. Optional: one real Claude-backed drill.
   if (process.env.E2E_AI) {
-    console.log('\n17. Claude-backed drill (uses your Claude plan)');
+    console.log('\n18. Claude-backed drill (uses your Claude plan)');
     await call('PUT', '/api/settings', { forceDemo: false });
     const a = await call('POST', '/api/sessions', { role: 'fde', round: 'technical', format: 'drill', mode: 'mock' });
     ok(!a.session.demo, 'session is AI-backed');
@@ -339,7 +391,7 @@ async function main() {
     const aEnd = await completeRound(a.session.id, () => 'I would validate the token issuer, audience and expiry, and map app roles to RBAC permissions.', 6);
     ok(aEnd.session.feedback.source === 'ai', `graded by Claude: ${aEnd.session.feedback.signal} — ${aEnd.session.feedback.summary}`);
 
-    console.log('\n18. Fresh questions from a web search (uses your Claude plan)');
+    console.log('\n19. Fresh questions from a web search (uses your Claude plan)');
     const f = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock', fresh: true, company: 'Stripe' });
     const g = f.current?.generated;
     ok(f.session.fresh && g && f.session.plan[0].startsWith('g'), `generated: "${f.current?.prompt.slice(0, 100)}" — ${g?.basis} (${g?.urls.length} source(s))`);
@@ -348,7 +400,7 @@ async function main() {
     await call('DELETE', `/api/sessions/${f.session.id}`);
 
     if (process.env.E2E_AI_CODING) {
-      console.log('\n19. Generated coding problem validated against a reference solution');
+      console.log('\n20. Generated coding problem validated against a reference solution');
       const r = await call('POST', '/api/questions/generate', { role: 'sde2', round: 'coding', count: 1, web: false });
       const q = (await call('GET', '/api/questions/generated')).find((x: any) => x.id === r.ids[0]);
       ok(q?.generated?.validated?.length > 0, `"${q?.prompt.slice(0, 80)}" — tested in ${q?.generated?.validated?.join(', ')}`);

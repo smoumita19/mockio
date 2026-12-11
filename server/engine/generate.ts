@@ -10,7 +10,7 @@ import { QUESTIONS, type Question, type SkillRef } from '../content/questions.js
 import { PROFILES, profileFor } from '../content/profiles.js';
 import type { CaseSpec, CodingProblem } from '../content/coding.js';
 import { runProblem } from '../codeRunner.js';
-import { callClaude } from './claude.js';
+import { callModel as callClaude } from './llm.js';
 import { allQuestions, analyzeJd, defaultLoop, skillIds } from './bank.js';
 
 export const GENERATABLE: RoundType[] = ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'];
@@ -100,7 +100,7 @@ JSON:
     prompt,
     o.model,
     o.web ? 300000 : 150000,
-    { web: o.web },
+    { web: o.web, effort: 'high' },
   );
   const out: Question[] = [];
   for (const raw of (Array.isArray(r.questions) ? r.questions : []).slice(0, o.count)) {
@@ -185,7 +185,7 @@ JSON:
     prompt,
     o.model,
     o.web ? 360000 : 240000,
-    { web: o.web },
+    { web: o.web, effort: 'high' },
   );
   const spec = cleanSpec(r.spec);
   const title = str(r.title, 120);

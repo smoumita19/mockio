@@ -7,13 +7,14 @@ import type {
 import type { Language } from '../../shared/types.js';
 import { LANGUAGE_LABELS, ROLE_LABELS, ROUND_LABELS } from '../../shared/types.js';
 import { store, uid } from '../store.js';
-import { getQuestion, rubricFor, selectPlan, briefFor, skillIds, ROUND_COUNTS, ROUND_MINUTES, MAX_FOLLOWUPS, STARTER_NOTES } from './bank.js';
+import { getQuestion, rubricFor, selectPlan, briefFor, skillIds, ROUND_COUNTS, ROUND_MINUTES, MAX_FOLLOWUPS } from './bank.js';
 import { getProblem, languagesFor, starterFor } from '../content/coding.js';
 import { profileFor } from '../content/profiles.js';
 import { generateQuestions, GENERATABLE } from './generate.js';
 import { SKILLS } from '../content/skills.js';
 import type { Question } from '../content/questions.js';
-import { callClaude, findClaudeBinary } from './claude.js';
+import { callModel as callClaude, providerStatus, webSearchAvailable } from './llm.js';
+import { getSettings } from '../settings.js';
 import {
   answersFor, demoCoachNote, demoFollowup, demoGrade, demoHint, evidenceText, helpSummary, matchPoint, pacingNotes, questionResults,
   bestText, isClarifyingQuestion,
@@ -45,37 +46,10 @@ export async function transcribeAudio(sessionId: string, audioId: string) {
 }
 
 // ── Settings / AI status ───────────────────────────────────────────────
-export function getSettings(): Settings {
-  const s = store.get<Settings>('settings', 'main');
-  return {
-    forceDemo: false,
-    model: 'sonnet',
-    background: STARTER_NOTES,
-    speakQuestions: true,
-    profileId: 'general',
-    freshQuestions: false,
-    useWebSearch: true,
-    codeLanguage: 'java',
-    ...(s || {}),
-  };
-}
+export { getSettings };
 
 export function aiStatus(): AiStatus {
-  const settings = getSettings();
-  const bin = findClaudeBinary();
-  const available = !!bin;
-  const active = available && !settings.forceDemo ? 'ai' : 'demo';
-  return {
-    available,
-    binary: bin || undefined,
-    forceDemo: settings.forceDemo,
-    active,
-    detail: !available
-      ? 'Claude CLI not found — running in demo mode with seeded follow-ups and keyword grading.'
-      : settings.forceDemo
-        ? 'Demo mode forced in Settings.'
-        : 'Using your local Claude Code login (Pro plan usage).',
-  };
+  return providerStatus(getSettings());
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────
@@ -220,7 +194,7 @@ export async function startSession(o: StartOpts): Promise<Session> {
         round: o.round,
         count: o.format === 'drill' ? 1 : ROUND_COUNTS[o.round],
         model: settings.model,
-        web: settings.useWebSearch !== false,
+        web: webSearchAvailable(settings),
         jd: o.jd,
         company: o.company,
         profileId: o.profileId,
@@ -235,7 +209,7 @@ export async function startSession(o: StartOpts): Promise<Session> {
       console.warn('[generate] falling back to the bank:', e.message);
       freshNote = `Could not generate fresh questions (${e.message.slice(0, 160)}). Using the question bank instead.`;
     }
-  } else if (o.fresh && !ai) freshNote = 'Fresh questions need the Claude CLI; demo mode uses the question bank.';
+  } else if (o.fresh && !ai) freshNote = 'Fresh questions need an AI provider; demo mode uses the question bank.';
   else if (o.fresh) freshNote = `${ROUND_LABELS[o.round]} questions come from the built-in briefs; using the bank.`;
   const s: Session = {
     id: uid('s'),
@@ -570,6 +544,7 @@ JSON:
     prompt,
     getSettings().model,
     240000,
+    { effort: 'high' },
   );
 
   // Validate and merge with deterministic structure.

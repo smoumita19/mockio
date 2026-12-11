@@ -10,7 +10,7 @@ This document explains how those pieces fit together and where to make changes. 
 |---|---|
 | React, Vite, TypeScript | The web interface |
 | Express on Node.js | The server and its JSON API |
-| Claude Code CLI (`claude -p`) | The AI interviewer, coach and grader, and question generation with web search. Uses your existing Claude login, so no API key is stored. |
+| AI providers: Claude Code CLI (default), Anthropic API (`@anthropic-ai/sdk`), Google Gemini API, any OpenAI-compatible endpoint | The AI interviewer, coach and grader, and question generation. Chosen in Settings; see [AI integration and fallback](#ai-integration-and-fallback). |
 | Web Speech API (in the browser) | Speech-to-text for spoken answers and reading questions aloud |
 | Browser audio recording | Measuring pace, pauses, pitch and volume for delivery feedback |
 | whisper.cpp (local) | Accurate verbatim transcripts and filler-word counts from recordings |
@@ -162,9 +162,18 @@ The grading prompt includes fairness rules: a short clarifying question is never
 
 ### AI integration and fallback
 
-All model calls go through `callClaude` in `claude.ts`. It runs `claude -p --output-format json` with a system prompt and no tools, or with WebSearch and WebFetch only when generating fresh questions. It uses the person's existing Claude Code login, so the app never stores an API key.
+All model calls go through `callModel` in `server/engine/llm.ts`, which routes to the provider chosen in Settings and parses the JSON reply:
 
-Every AI call in the interview flow is wrapped in `withFallback`. If the session is in demo mode, or the call throws or returns unusable JSON, the matching rule-based function in `demo.ts` runs instead and the turn is labelled with its source (`ai` or `demo`). An interview never stops because of an AI failure.
+| Provider | Module | How it is called | Web search |
+|---|---|---|---|
+| Claude Code CLI (default) | `claude.ts` | `claude -p --output-format json`, no tools except WebSearch/WebFetch for fresh questions; uses the person's Claude login | WebSearch, WebFetch |
+| Anthropic API | `providers/anthropic.ts` | Official TypeScript SDK; effort set per call; server-side refusal fallback on Opus/Sonnet 5.5 | `web_search` / `web_fetch` server tools |
+| Google Gemini | `providers/gemini.ts` | REST `generateContent`; JSON mode except when grounding | Google Search grounding |
+| OpenAI-compatible | `providers/openai.ts` | REST `/chat/completions` (Groq, OpenRouter, Ollama, …) | None |
+
+API keys live in the settings record in `data/db.json` or in environment variables. `server/settings.ts` strips them from every response to the browser and from exports.
+
+Every AI call in the interview flow is wrapped in `withFallback`. If the session is in demo mode, or the call throws (including a provider rate limit) or returns unusable JSON, the matching rule-based function in `demo.ts` runs instead and the turn is labelled with its source (`ai` or `demo`). An interview never stops because of an AI failure.
 
 | AI call | Where | Timeout | Fallback |
 |---|---|---|---|
@@ -303,5 +312,5 @@ Trend charts are hand-written SVG in `web/components/Trends.tsx`, with no chart 
 - **Single user, no login.** Settings and data are global, and the server trusts every request.
 - **Whole-file writes.** Every change rewrites `db.json`, which slows down as the data grows, and two server processes on one file would overwrite each other.
 - **Code runs unsandboxed** with the local toolchains, protected only by timeouts and memory caps.
-- **Depends on the local Claude CLI and login**, so it cannot be hosted as-is. Hosting would need the Claude API with a key, a hosted database, a code sandbox, hosted speech-to-text, blob storage for audio, and authentication.
+- **Built for one machine.** API-key providers remove the dependency on a local Claude login, but hosting would still need a hosted database, a code sandbox, hosted speech-to-text, blob storage for audio, and authentication.
 - **AI grading varies a little between runs.** Re-grading the same session can move a score by a point.

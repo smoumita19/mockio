@@ -243,11 +243,11 @@ export default function Home() {
         <div className="field">
           <label className="row" style={{ margin: 0, fontWeight: 500 }}>
             <input type="checkbox" style={{ width: 'auto' }} checked={fresh} disabled={!aiOn} onChange={(e) => setFresh(e.target.checked)} />
-            Fresh questions: let Claude {settings?.useWebSearch === false ? 'write' : 'search recent interview reports and write'} new questions{company.trim() ? ` for ${company.trim()}` : ''}{jd.trim() ? ' tailored to your JD' : ''}
+            Fresh questions: let the AI {settings?.useWebSearch === false || ai?.webSearch === false ? 'write' : 'search recent interview reports and write'} new questions{company.trim() ? ` for ${company.trim()}` : ''}{jd.trim() ? ' tailored to your JD' : ''}
           </label>
           <small className="muted" style={{ display: 'block', marginTop: 4 }}>
             {!aiOn
-              ? 'Needs the Claude CLI; demo mode uses the built-in question bank.'
+              ? 'Needs an AI provider (Settings); demo mode uses the built-in question bank.'
               : fresh && format !== 'loop' && !GENERATABLE.includes(round)
                 ? 'Customer-simulation rounds use the built-in briefs, so this round will use the bank.'
                 : 'Takes about 30 s to 2 min longer to start, and uses more of your plan. New questions are saved to your bank for later sessions.'}

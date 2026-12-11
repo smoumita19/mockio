@@ -344,6 +344,24 @@ export interface Story {
   updatedAt: number;
 }
 
+/** Which AI backend the app talks to. */
+export type ProviderId = 'claude-cli' | 'anthropic' | 'gemini' | 'openai';
+export type KeyedProvider = 'anthropic' | 'gemini' | 'openai';
+
+export const PROVIDER_LABELS: Record<ProviderId, string> = {
+  'claude-cli': 'Claude Code CLI (your Claude login)',
+  anthropic: 'Anthropic API key',
+  gemini: 'Google Gemini API',
+  openai: 'OpenAI-compatible (Groq, OpenRouter, Ollama…)',
+};
+
+export const PROVIDER_SHORT: Record<ProviderId, string> = {
+  'claude-cli': 'Claude',
+  anthropic: 'Claude API',
+  gemini: 'Gemini',
+  openai: 'OpenAI-compatible',
+};
+
 export interface Settings {
   forceDemo: boolean;
   model: string;
@@ -357,6 +375,14 @@ export interface Settings {
   freshQuestions?: boolean;
   useWebSearch?: boolean;
   codeLanguage?: Language;
+  provider?: ProviderId;
+  /** Model id per provider (the CLI keeps using `model`). */
+  providerModels?: Partial<Record<ProviderId, string>>;
+  openaiBaseUrl?: string;
+  /** Server-only. Never sent to the browser or included in exports. */
+  apiKeys?: Partial<Record<KeyedProvider, string>>;
+  /** Browser-safe view of which keys are saved (masked). */
+  apiKeysSet?: Partial<Record<KeyedProvider, string>>;
 }
 
 /** Interview style: changes the question mix, interviewer tone and grading bar. */
@@ -422,4 +448,8 @@ export interface AiStatus {
   forceDemo: boolean;
   active: 'ai' | 'demo';
   detail: string;
+  provider: ProviderId;
+  model?: string;
+  /** Whether this provider can search the web when writing fresh questions. */
+  webSearch: boolean;
 }
