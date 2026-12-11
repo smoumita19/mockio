@@ -169,7 +169,7 @@ All model calls go through `callModel` in `server/engine/llm.ts`, which routes t
 | Claude Code CLI (default) | `claude.ts` | `claude -p --output-format json`, no tools except WebSearch/WebFetch for fresh questions; uses the person's Claude login | WebSearch, WebFetch |
 | Anthropic API | `providers/anthropic.ts` | Official TypeScript SDK; effort set per call; server-side refusal fallback on Opus/Sonnet 5.5 | `web_search` / `web_fetch` server tools |
 | Google Gemini | `providers/gemini.ts` | REST `generateContent`; JSON mode except when grounding | Google Search grounding |
-| OpenAI-compatible | `providers/openai.ts` | REST `/chat/completions` (Groq, OpenRouter, Ollama, …) | None |
+| OpenAI-compatible | `providers/openai.ts` | REST `/chat/completions`; presets for Groq, Cerebras, OpenRouter, GitHub Models, Mistral, Hugging Face, NVIDIA, Ollama and LM Studio; one saved key per service (`openai@<host>`) | None |
 
 API keys live in the settings record in `data/db.json` or in environment variables (`GEMINI_API_KEY`, `OPENAI_COMPAT_API_KEY`, `ANTHROPIC_API_KEY`); a saved key takes priority. `server/settings.ts` strips them from every response to the browser and from exports. For getting and saving a key, see the [README](../README.md#getting-a-free-key-and-saving-it).
 

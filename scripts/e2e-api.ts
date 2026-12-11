@@ -338,6 +338,17 @@ async function main() {
   st = await call('PUT', '/api/settings', { apiKeys: { gemini: '' } });
   ok(!st.ai.available && !st.settings.apiKeysSet?.gemini, 'removing the key turns the provider off');
 
+  const presets = await call('GET', '/api/ai/presets');
+  ok(presets.length >= 8 && presets.every((p: any) => p.baseUrl && p.keyUrl && p.free), `${presets.length} free-provider presets: ${presets.map((p: any) => p.label).join(', ')}`);
+  await call('PUT', '/api/settings', { provider: 'openai', openaiBaseUrl: 'https://api.groq.com/openai/v1', providerModels: { openai: 'm1' }, apiKeys: { openai: 'groq-key-aaaa11112222' } });
+  await call('PUT', '/api/settings', { openaiBaseUrl: 'https://api.cerebras.ai/v1', apiKeys: { openai: 'cerebras-key-bbbb33334444' } });
+  st = await call('PUT', '/api/settings', { openaiBaseUrl: 'https://api.groq.com/openai/v1' });
+  ok(st.settings.apiKeysSet['openai@api.groq.com'] === '…2222' && st.settings.apiKeysSet['openai@api.cerebras.ai'] === '…4444' && st.settings.apiKeysSet.openai === '…2222',
+    'each OpenAI-compatible service keeps its own key; switching back picks up the right one');
+  st = await call('PUT', '/api/settings', { apiKeys: { openai: '' } });
+  ok(!st.settings.apiKeysSet['openai@api.groq.com'] && st.settings.apiKeysSet['openai@api.cerebras.ai'] === '…4444', 'removing one service key leaves the others');
+  await call('PUT', '/api/settings', { openaiBaseUrl: 'https://api.cerebras.ai/v1', apiKeys: { openai: '' } });
+
   const http = await import('node:http');
   let fakeCalls = 0;
   const fake = http.createServer((req, res) => {

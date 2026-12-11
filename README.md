@@ -22,7 +22,7 @@ Choose one under **Settings → AI provider**:
 |---|---|---|
 | **Claude Code CLI** (default) | Your paid Claude plan (Pro or Max); uses your existing login, no key | Yes |
 | **Google Gemini API** | Free tier with rate limits; key from Google AI Studio | Yes (Google Search) |
-| **OpenAI-compatible**: Groq, OpenRouter, Ollama | Free tiers with rate limits, or free and local with Ollama | No |
+| **OpenAI-compatible**: Groq, Cerebras, OpenRouter, GitHub Models, Mistral, Hugging Face, NVIDIA, Ollama, LM Studio | Free tiers with rate limits, free credits, or free and local | No |
 | **Anthropic API key** | Pay per use, no subscription | Yes |
 
 #### Getting a free key and saving it
@@ -43,7 +43,20 @@ The app has no built-in keys: each key belongs to your own account and its free 
 2. In **Settings → AI provider**, choose **OpenAI-compatible** and click the **Groq** preset (this fills in the base URL).
 3. Paste the key, click **Load available models**, pick a model, then **Save** and **Test connection**.
 
-**OpenRouter** works the same way: create a key at [openrouter.ai/keys](https://openrouter.ai/keys), choose the **OpenRouter** preset, and pick a model whose name ends in `:free`.
+**Other free services** work the same way as Groq: choose **OpenAI-compatible**, click the service, paste its key, then **Load available models**, **Save** and **Test connection**. Each service keeps its own saved key, so you can switch between them without pasting again.
+
+| Service | What's free | Get a key | Notes |
+|---|---|---|---|
+| Groq | Free tier, no card; daily caps | [console.groq.com/keys](https://console.groq.com/keys) | Very fast |
+| Cerebras | Free tier; per-minute and daily caps | [cloud.cerebras.ai](https://cloud.cerebras.ai) | Very fast |
+| OpenRouter | Free models (`:free` in the name), about 50 requests a day | [openrouter.ai/keys](https://openrouter.ai/keys) | Many models behind one key |
+| GitHub Models | Free with a GitHub account; per-model limits | [Fine-grained token](https://github.com/settings/personal-access-tokens/new) with **Models: read** | Model ids look like `openai/gpt-4.1-mini` |
+| Mistral | Free "Experiment" plan, no card (phone verification) | [console.mistral.ai](https://console.mistral.ai/api-keys) | Mistral says these requests may be used for training |
+| Hugging Face | Small free monthly credit | [Access token](https://huggingface.co/settings/tokens) with **Make calls to Inference Providers** | Many open models |
+| NVIDIA | Free credits on sign-up, which run out | [build.nvidia.com](https://build.nvidia.com) | |
+| Ollama / LM Studio | Free and private, on your computer; no key | [ollama.com](https://ollama.com/download), [lmstudio.ai](https://lmstudio.ai) | Slow without a GPU |
+
+Free tiers and their limits change often; each service's console shows the current numbers. For grading quality, prefer the larger models a service offers.
 
 **Anthropic API (paid per use):** create a key in the [Anthropic Console](https://console.anthropic.com/settings/keys), choose **Anthropic API key**, paste it, pick a model, **Save** and **Test connection**.
 
@@ -51,7 +64,7 @@ The app has no built-in keys: each key belongs to your own account and its free 
 
 ```bash
 export GEMINI_API_KEY="your-key"           # Gemini (GOOGLE_API_KEY also works)
-export OPENAI_COMPAT_API_KEY="your-key"    # Groq / OpenRouter
+export OPENAI_COMPAT_API_KEY="your-key"    # any OpenAI-compatible service
 export ANTHROPIC_API_KEY="your-key"        # Anthropic API
 npm start
 ```

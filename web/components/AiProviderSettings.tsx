@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { api, type Preset } from '../api';
 import { useApp } from '../main';
 import type { KeyedProvider, ProviderId } from '../../shared/types';
 import { PROVIDER_LABELS } from '../../shared/types';
@@ -9,7 +9,7 @@ const ORDER: ProviderId[] = ['claude-cli', 'gemini', 'openai', 'anthropic'];
 const BLURB: Record<ProviderId, string> = {
   'claude-cli': 'Uses your Claude Code login. Needs a paid Claude plan (Pro or Max); each call counts toward its usage limits.',
   gemini: 'Free tier available (rate-limited). Web search via Google Search. Google may use free-tier prompts to improve its products, so your answers and background notes would be sent there.',
-  openai: 'Groq or OpenRouter (free tiers, rate-limited) or a local Ollama model. No web search, so fresh questions are written from your JD or the model’s own knowledge.',
+  openai: 'Free hosted services (Groq, Cerebras, OpenRouter, GitHub Models, Mistral, Hugging Face, NVIDIA) or a model on your own computer (Ollama, LM Studio). Each service keeps its own key. No web search, so fresh questions are written from your JD or the model’s own knowledge.',
   anthropic: 'Pay per use with an API key from console.anthropic.com. No subscription needed.',
 };
 
@@ -25,7 +25,7 @@ export default function AiProviderSettings({ onSaved }: { onSaved: (msg: string)
   const [model, setModel] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [models, setModels] = useState<{ id: string; label?: string }[]>([]);
-  const [presets, setPresets] = useState<{ id: string; label: string; baseUrl: string; keyUrl: string }[]>([]);
+  const [presets, setPresets] = useState<Preset[]>([]);
   const [busy, setBusy] = useState('');
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -49,7 +49,16 @@ export default function AiProviderSettings({ onSaved }: { onSaved: (msg: string)
 
   if (!ai || !settings) return null;
   const keyed = provider !== 'claude-cli' ? (provider as KeyedProvider) : null;
-  const savedKey = keyed ? settings.apiKeysSet?.[keyed] : undefined;
+  const slotFor = (url: string) => {
+    try {
+      return `openai@${new URL(url).host}`;
+    } catch {
+      return '';
+    }
+  };
+  // OpenAI-compatible keys are saved per service, so look up the one for the URL being edited.
+  const savedKey = keyed === 'openai' ? settings.apiKeysSet?.[slotFor(baseUrl)] || (baseUrl === settings.openaiBaseUrl ? settings.apiKeysSet?.openai : undefined) : keyed ? settings.apiKeysSet?.[keyed] : undefined;
+  const preset = presets.find((p) => p.baseUrl === baseUrl.trim().replace(/\/+$/, ''));
 
   const save = async () => {
     setBusy('save');
@@ -73,7 +82,7 @@ export default function AiProviderSettings({ onSaved }: { onSaved: (msg: string)
 
   const removeKey = async () => {
     if (!keyed) return;
-    await api.saveSettings({ apiKeys: { [keyed]: '' } });
+    await api.saveSettings({ apiKeys: { [keyed]: '' }, ...(keyed === 'openai' ? { openaiBaseUrl: baseUrl.trim() } : {}) });
     await refresh();
     onSaved('Key removed');
   };
@@ -133,18 +142,32 @@ export default function AiProviderSettings({ onSaved }: { onSaved: (msg: string)
 
       {provider === 'openai' && (
         <div className="field">
-          <label htmlFor="baseurl">Base URL</label>
-          <div className="row" style={{ marginBottom: 6 }}>
+          <label>Service</label>
+          <div className="preset-grid">
             {presets.map((p) => (
-              <button key={p.id} className={`small ${baseUrl === p.baseUrl ? 'primary' : ''}`} onClick={() => setBaseUrl(p.baseUrl)}>{p.label}</button>
+              <button
+                key={p.id}
+                className={preset?.id === p.id ? 'on' : ''}
+                onClick={() => {
+                  setBaseUrl(p.baseUrl);
+                  if (p.baseUrl !== settings.openaiBaseUrl) setModel('');
+                  setModels([]);
+                }}
+              >
+                <span className="row" style={{ gap: 6 }}>
+                  <strong>{p.label}</strong>
+                  {!p.local && settings.apiKeysSet?.[slotFor(p.baseUrl)] && <span className="badge good">key saved</span>}
+                </span>
+                <small className="muted">{p.free}</small>
+              </button>
             ))}
           </div>
+          <label htmlFor="baseurl" style={{ marginTop: 8 }}>Base URL</label>
           <input id="baseurl" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.groq.com/openai/v1" />
-          {presets.find((p) => p.baseUrl === baseUrl) && (
-            <small className="muted">
-              <a href={presets.find((p) => p.baseUrl === baseUrl)!.keyUrl} target="_blank" rel="noreferrer noopener">
-                {baseUrl.includes('localhost') ? 'Install Ollama' : 'Get a key'}
-              </a>
+          {preset && (
+            <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+              {preset.note && <>{preset.note} </>}
+              <a href={preset.keyUrl} target="_blank" rel="noreferrer noopener">{preset.local ? `Install ${preset.label.replace(' (local)', '')}` : `Get a ${preset.label} key`}</a>
             </small>
           )}
         </div>
@@ -152,7 +175,7 @@ export default function AiProviderSettings({ onSaved }: { onSaved: (msg: string)
 
       {keyed && (
         <div className="field">
-          <label htmlFor="apikey">API key {provider === 'openai' && <span className="muted">(not needed for Ollama)</span>}</label>
+          <label htmlFor="apikey">API key {provider === 'openai' && (preset?.local ? <span className="muted">(not needed for a local model)</span> : preset && <span className="muted">for {preset.label}</span>)}</label>
           <div className="row">
             <input
               id="apikey"

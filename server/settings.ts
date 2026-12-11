@@ -27,9 +27,20 @@ const ENV_KEYS: Record<KeyedProvider, string[]> = {
   openai: ['OPENAI_COMPAT_API_KEY', 'OPENAI_API_KEY'],
 };
 
+/** Storage slot for an OpenAI-compatible service's key, so each service keeps its own. */
+export function openaiSlot(baseUrl?: string): string | undefined {
+  if (!baseUrl) return undefined;
+  try {
+    return `openai@${new URL(baseUrl).host}`;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Saved key, or the matching environment variable. */
 export function apiKey(p: KeyedProvider, s = getSettings()): string | undefined {
-  const saved = s.apiKeys?.[p]?.trim();
+  const slot = p === 'openai' ? openaiSlot(s.openaiBaseUrl) : undefined;
+  const saved = ((slot && s.apiKeys?.[slot]) || s.apiKeys?.[p])?.trim();
   if (saved) return saved;
   for (const name of ENV_KEYS[p]) if (process.env[name]?.trim()) return process.env[name]!.trim();
   return undefined;
@@ -40,10 +51,11 @@ const mask = (k: string) => (k.length > 8 ? `…${k.slice(-4)}` : 'saved');
 /** Settings as the browser may see them: keys removed, only a masked hint of which are set. */
 export function publicSettings(s = getSettings()): Settings {
   const { apiKeys, ...rest } = s;
-  const apiKeysSet: Partial<Record<KeyedProvider, string>> = {};
+  const apiKeysSet: Record<string, string> = {};
+  for (const [slot, k] of Object.entries(apiKeys || {})) if (k) apiKeysSet[slot] = mask(k);
   for (const p of ['anthropic', 'gemini', 'openai'] as KeyedProvider[]) {
-    if (apiKeys?.[p]) apiKeysSet[p] = mask(apiKeys[p]!);
-    else if (apiKey(p, s)) apiKeysSet[p] = 'from environment';
+    const k = apiKey(p, s);
+    if (k) apiKeysSet[p] = Object.values(apiKeys || {}).includes(k) ? mask(k) : 'from environment';
   }
   return { ...rest, apiKeysSet };
 }
@@ -52,11 +64,16 @@ export function publicSettings(s = getSettings()): Settings {
 export function saveSettings(patch: Partial<Settings>): Settings {
   const cur = getSettings();
   const { apiKeys: keyPatch, apiKeysSet: _ignored, ...rest } = patch;
-  const apiKeys = { ...(cur.apiKeys || {}) };
+  const apiKeys: Record<string, string> = { ...(cur.apiKeys || {}) };
   for (const [k, v] of Object.entries(keyPatch || {})) {
     if (typeof v !== 'string') continue;
-    if (v.trim()) apiKeys[k as KeyedProvider] = v.trim();
-    else delete apiKeys[k as KeyedProvider];
+    // An OpenAI-compatible key belongs to the service it was entered for.
+    const slots = k === 'openai' ? [openaiSlot(rest.openaiBaseUrl ?? cur.openaiBaseUrl) || 'openai'] : [k];
+    if (k === 'openai' && !v.trim()) slots.push('openai');
+    for (const slot of slots) {
+      if (v.trim()) apiKeys[slot] = v.trim();
+      else delete apiKeys[slot];
+    }
   }
   const next: Settings = { ...cur, ...rest, providerModels: { ...(cur.providerModels || {}), ...(rest.providerModels || {}) }, apiKeys };
   store.put('settings', 'main', next);

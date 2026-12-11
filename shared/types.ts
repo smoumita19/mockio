@@ -352,7 +352,7 @@ export const PROVIDER_LABELS: Record<ProviderId, string> = {
   'claude-cli': 'Claude Code CLI (your Claude login)',
   anthropic: 'Anthropic API key',
   gemini: 'Google Gemini API',
-  openai: 'OpenAI-compatible (Groq, OpenRouter, Ollama…)',
+  openai: 'Free services (Groq, Cerebras, GitHub…) or local',
 };
 
 export const PROVIDER_SHORT: Record<ProviderId, string> = {
@@ -379,10 +379,13 @@ export interface Settings {
   /** Model id per provider (the CLI keeps using `model`). */
   providerModels?: Partial<Record<ProviderId, string>>;
   openaiBaseUrl?: string;
-  /** Server-only. Never sent to the browser or included in exports. */
-  apiKeys?: Partial<Record<KeyedProvider, string>>;
-  /** Browser-safe view of which keys are saved (masked). */
-  apiKeysSet?: Partial<Record<KeyedProvider, string>>;
+  /**
+   * Server-only. Never sent to the browser or included in exports.
+   * Keys: 'anthropic', 'gemini', 'openai', and 'openai@<host>' (one per OpenAI-compatible service).
+   */
+  apiKeys?: Record<string, string>;
+  /** Browser-safe view of which keys are saved (masked), with the same keys as apiKeys. */
+  apiKeysSet?: Record<string, string>;
 }
 
 /** Interview style: changes the question mix, interviewer tone and grading bar. */
