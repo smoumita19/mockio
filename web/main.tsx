@@ -48,7 +48,7 @@ function App() {
   let page: React.ReactNode;
   if (parts[0] === 'session' && parts[1]) page = <Room key={parts[1]} id={parts[1]} />;
   else if (parts[0] === 'review' && parts[1]) page = <Review key={parts[1]} id={parts[1]} />;
-  else if (parts[0] === 'progress') page = <Progress />;
+  else if (parts[0] === 'progress') page = <Progress key={parts[1] || ''} tab={parts[1] === 'trends' ? 'trends' : 'review'} />;
   else if (parts[0] === 'stories') page = <Stories />;
   else if (parts[0] === 'settings') page = <SettingsPage />;
   else page = <Home />;

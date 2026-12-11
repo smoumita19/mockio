@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { api, go, type PracticeNext, type ProgressView, type SessionSummary } from '../api';
-import type { Role, RoundType, SelfStatus } from '../../shared/types';
+import type { Role, RoundType, SelfStatus, Trends } from '../../shared/types';
+import TrendsPanel from '../components/Trends';
 import { ROLE_LABELS, ROUND_LABELS, STATUS_LABELS } from '../../shared/types';
 
 const STATUSES: SelfStatus[] = ['needs_work', 'practicing', 'ready_for_retest', 'passed'];
 const statusClass: Record<SelfStatus, string> = { needs_work: 'bad', practicing: 'warn', ready_for_retest: 'info', passed: 'good' };
 
-export default function Progress() {
+export default function Progress({ tab = 'review' }: { tab?: 'review' | 'trends' }) {
   const [items, setItems] = useState<ProgressView[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [pn, setPn] = useState<PracticeNext | null>(null);
@@ -15,9 +16,12 @@ export default function Progress() {
   const [status, setStatus] = useState<SelfStatus | ''>('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [trends, setTrends] = useState<Trends | null>(null);
+  const [view, setView] = useState<'review' | 'trends'>(tab);
 
   const load = () => {
     api.progress().then(setItems);
+    api.trends().then(setTrends);
     api.sessions().then(setSessions);
     api.practiceNext().then(setPn);
   };
@@ -37,11 +41,21 @@ export default function Progress() {
 
   const shown = items.filter((p) => (!role || p.role === role) && (!round || p.round === round) && (!status || p.status === status));
   const shownSessions = sessions.filter((s) => (!role || s.role === role) && (!round || s.round === round));
+  const shownTrends = trends && {
+    sessions: trends.sessions.filter((s) => (!role || s.role === role) && (!round || s.round === round)),
+    skills: trends.skills,
+  };
+  const due = shown.filter((p) => p.due).sort((a, b) => (a.dueAt || 0) - (b.dueAt || 0));
+  const later = shown.filter((p) => !p.due).sort((a, b) => (a.dueAt || 0) - (b.dueAt || 0));
 
   return (
     <div className="page stack">
       <div className="row">
         <h1 style={{ margin: 0 }}>My Progress</h1>
+        <div className="seg">
+          <button className={view === 'review' ? 'on' : ''} onClick={() => { setView('review'); history.replaceState(null, '', '#/progress'); }}>Review schedule</button>
+          <button className={view === 'trends' ? 'on' : ''} onClick={() => { setView('trends'); history.replaceState(null, '', '#/progress/trends'); }}>Trends</button>
+        </div>
         <span className="spacer" />
         <select value={role} onChange={(e) => setRole(e.target.value as Role)} style={{ width: 'auto' }}>
           <option value="">All roles</option>
@@ -57,7 +71,9 @@ export default function Progress() {
         </select>
       </div>
 
-      {pn && (
+      {view === 'trends' && shownTrends && <TrendsPanel sessions={shownTrends.sessions} skills={shownTrends.skills} />}
+
+      {view === 'review' && pn && (
         <div className="card row">
           <div style={{ flex: 1, minWidth: 240 }}>
             <strong>Practice next:</strong> {pn.reason}
@@ -68,16 +84,30 @@ export default function Progress() {
       )}
       {err && <div className="notice bad">{err}</div>}
 
-      {!shown.length && (
+      {view === 'review' && !shown.length && (
         <div className="card muted">
           {items.length ? 'No items match these filters.' : 'No improvements yet. Finish a round and the feedback will create progress items here.'}
         </div>
       )}
 
-      {shown.map((p) => (
-        <Item key={p.id} p={p} busy={busy} onChange={load} onStart={(kind) => start(() => api.startProgress(p.id, kind))} />
-      ))}
+      {view === 'review' && shown.length > 0 && (
+        <>
+          <h2 style={{ margin: '0.5rem 0 0' }}>Due now <span className="badge">{due.length}</span></h2>
+          <p className="muted" style={{ margin: 0 }}>
+            Spaced repetition: each independent pass pushes a skill's next review further out (1 → 3 → 7 → 14 → 30 → 60 days); a miss brings it back tomorrow. With an interview date set, gaps shrink so everything gets another look first.
+          </p>
+          {!due.length && <div className="card muted">Nothing is due. Come back on {later[0]?.dueAt ? new Date(later[0].dueAt).toLocaleDateString() : 'a later day'}.</div>}
+          {due.map((p) => (
+            <Item key={p.id} p={p} busy={busy} onChange={load} onStart={(kind) => start(() => api.startProgress(p.id, kind))} />
+          ))}
+          {later.length > 0 && <h2 style={{ margin: '0.5rem 0 0' }}>Scheduled later <span className="badge">{later.length}</span></h2>}
+          {later.map((p) => (
+            <Item key={p.id} p={p} busy={busy} onChange={load} onStart={(kind) => start(() => api.startProgress(p.id, kind))} />
+          ))}
+        </>
+      )}
 
+      {view === 'review' && <>
       <h2 style={{ marginTop: '1.5rem' }}>Session history</h2>
       <div className="card table-wrap">
         <table>
@@ -104,6 +134,7 @@ export default function Progress() {
           </tbody>
         </table>
       </div>
+      </>}
     </div>
   );
 }
@@ -127,7 +158,12 @@ function Item({ p, busy, onChange, onStart }: { p: ProgressView; busy: boolean; 
         <h3 style={{ margin: 0 }}>{p.skillLabel}</h3>
         <span className="badge">{ROLE_LABELS[p.role]}</span>
         <span className="badge">{ROUND_LABELS[p.round]}</span>
-        {p.recheckDue && <span className="badge warn">Re-check due</span>}
+        {p.due ? (
+          <span className="badge warn">{p.recheckDue ? 'Re-check due' : 'Due for review'}</span>
+        ) : (
+          p.dueAt && <span className="badge">Next review {new Date(p.dueAt).toLocaleDateString()}</span>
+        )}
+        <span className="badge" title="Spaced-repetition box: goes up with each independent pass">Box {p.srBox ?? 0}/5</span>
         <span className="spacer" />
         <label style={{ margin: 0 }} htmlFor={`st-${p.id}`}>My status</label>
         <select id={`st-${p.id}`} value={p.status} onChange={(e) => save({ status: e.target.value as SelfStatus })} style={{ width: 'auto' }}>
@@ -186,7 +222,7 @@ function Item({ p, busy, onChange, onStart }: { p: ProgressView; busy: boolean; 
         <button className="small primary" disabled={busy || !p.freshAvailable} onClick={() => onStart('retest')} title={p.freshAvailable ? '' : 'No unused question left for this skill'}>
           Fresh retest (no hints)
         </button>
-        {!p.freshAvailable && <small className="muted">All questions for this skill have been used.</small>}
+        {!p.freshAvailable && <small className="muted">All questions for this skill have been used. Turn on Claude to generate a new one.</small>}
         <span className="spacer" />
         <button className="small ghost danger" onClick={() => api.deleteProgress(p.id).then(onChange)}>Delete</button>
       </div>

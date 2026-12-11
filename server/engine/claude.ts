@@ -43,11 +43,13 @@ export function findClaudeBinary(): string | null {
 
 const WORKDIR = path.join(os.tmpdir(), 'interview-prep-claude');
 
-export async function callClaude(system: string, prompt: string, model: string, timeoutMs = 90000): Promise<any> {
+/** `web: true` lets the model use WebSearch/WebFetch (read-only) to look up current interview questions. */
+export async function callClaude(system: string, prompt: string, model: string, timeoutMs = 90000, opts: { web?: boolean } = {}): Promise<any> {
   const bin = findClaudeBinary();
   if (!bin) throw new Error('Claude CLI not found');
   fs.mkdirSync(WORKDIR, { recursive: true });
-  const args = ['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence', '--strict-mcp-config', '--system-prompt', system];
+  const tools = opts.web ? ['--tools', 'WebSearch,WebFetch', '--allowedTools', 'WebSearch,WebFetch'] : ['--tools', ''];
+  const args = ['-p', '--output-format', 'json', ...tools, '--no-session-persistence', '--strict-mcp-config', '--system-prompt', system];
   if (model) args.push('--model', model);
   const raw = await new Promise<string>((resolve, reject) => {
     const child = spawn(bin, args, { cwd: WORKDIR, env: process.env });

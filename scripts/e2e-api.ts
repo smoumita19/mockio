@@ -162,6 +162,7 @@ async function main() {
   const after = (await call('GET', '/api/progress')).find((p: any) => p.id === item.id);
   ok(after.verified.some((v: any) => v.passed && v.independent), 'verified independent pass stored on the item');
   ok(after.status === 'ready_for_retest', 'self-assessed status kept separate (unchanged)');
+  ok(after.srBox === 1 && !after.due && after.dueAt > Date.now() + 2 * 86400000, `spaced repetition: independent pass moves the skill to box 1, next review ${new Date(after.dueAt).toLocaleDateString()}`);
   // A retest with a hint must not count as independent.
   const r2 = await call('POST', `/api/progress/${item.id}/start`, { kind: 'drill' });
   await call('POST', `/api/sessions/${r2.session.id}/hint`);
@@ -240,9 +241,72 @@ async function main() {
     } else console.log('  (Whisper not installed — filler analysis skipped)');
   }
 
-  // 11. Optional: one real Claude-backed drill.
+  // 11. Python and JavaScript runners.
+  console.log('\n11. Python and JavaScript editors run the same tests');
+  const pyGood = 'class Solution:\n    def merge(self, intervals):\n        out = []\n        for s, e in sorted(intervals):\n            if out and s <= out[-1][1]: out[-1][1] = max(out[-1][1], e)\n            else: out.append([s, e])\n        return out\n';
+  const py1 = await call('POST', '/api/code/run', { problemId: 'code-merge-intervals', language: 'python', code: pyGood });
+  ok(py1.ok && py1.total === 6 && py1.language === 'python', `Python solution passes ${py1.passed}/${py1.total}`);
+  const py2 = await call('POST', '/api/code/run', { problemId: 'code-merge-intervals', language: 'python', code: pyGood.replace('s <= out[-1][1]', 's < out[-1][1]') });
+  ok(py2.compiled && !py2.ok, `buggy Python fails some tests (${py2.passed}/${py2.total})`);
+  const py3 = await call('POST', '/api/code/run', { problemId: 'code-merge-intervals', language: 'python', code: 'class Solution:\n  def merge(self\n' });
+  ok(!py3.compiled && /SyntaxError|was never closed/.test(py3.output), 'Python syntax error is reported');
+  const jsRl = 'class RateLimiter { constructor(m, w) { this.m = m; this.w = w; this.q = new Map(); } allow(c, t) { const q = this.q.get(c) || []; while (q.length && q[0] <= t - this.w) q.shift(); if (q.length < this.m) { q.push(t); this.q.set(c, q); return true; } this.q.set(c, q); return false; } }';
+  const js1 = await call('POST', '/api/code/run', { problemId: 'code-rate-limiter', language: 'javascript', code: jsRl });
+  ok(js1.ok && js1.total === 11, `JavaScript class solution passes ${js1.passed}/${js1.total}`);
+  const js2 = await call('POST', '/api/code/run', { problemId: 'code-rate-limiter', language: 'javascript', code: 'while (true) {}' });
+  ok(!js2.ok && /Timed out/.test(js2.output), 'infinite loop is stopped by the timeout');
+  const pyS = await call('POST', '/api/sessions', { role: 'sde2', round: 'coding', format: 'drill', mode: 'mock', language: 'python' });
+  ok(pyS.problem.languages.length === 3 && pyS.session.artifacts.language === 'python' && /^class \w+:/m.test(pyS.session.artifacts.code), `coding session starts in Python with a Python starter (${pyS.problem.languages.join('/')})`);
+  await call('DELETE', `/api/sessions/${pyS.session.id}`);
+
+  // 12. Interview profiles and company targeting.
+  console.log('\n12. Interview profiles change selection and are recorded on the session');
+  const profiles = await call('GET', '/api/profiles');
+  ok(profiles.length >= 4 && profiles.some((p: any) => p.id === 'bigtech'), `${profiles.length} profiles: ${profiles.map((p: any) => p.id).join(', ')}`);
+  const boostOf = (id: string) => new Set(profiles.find((p: any) => p.id === id).boostSkills);
+  const share = async (profileId: string, boost: Set<unknown>) => {
+    let hits = 0, total = 0;
+    for (let i = 0; i < 6; i++) {
+      const v = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'round', mode: 'mock', profileId, company: 'Acme' });
+      if (i === 0 && profileId === 'bigtech') ok(v.session.profileId === 'bigtech' && v.session.company === 'Acme' && /Big Tech/.test(v.session.turns[0].text), 'profile + company stored and announced');
+      for (const q of v.questions) for (const sk of q.skills) { total++; if (boost.has(sk)) hits++; }
+      await call('DELETE', `/api/sessions/${v.session.id}`);
+    }
+    return hits / total;
+  };
+  const ent = boostOf('enterprise');
+  const [entShare, startupShare] = [await share('enterprise', ent), await share('startup', ent)];
+  ok(entShare > startupShare, `enterprise style picks more transactions/reliability/SQL rubric points (${Math.round(entShare * 100)}% vs ${Math.round(startupShare * 100)}% under startup)`);
+  await share('bigtech', boostOf('bigtech'));
+  const fr = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock', fresh: true });
+  ok(fr.session.turns.some((t: any) => /need the Claude CLI|Using the question bank/i.test(t.text)) && !fr.session.fresh, 'fresh questions fall back to the bank in demo mode, with a note');
+  await call('DELETE', `/api/sessions/${fr.session.id}`);
+  const gen = await fetch(BASE + '/api/questions/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'backend', round: 'technical', count: 1 }) });
+  ok(gen.status === 400, 'generate endpoint refuses in demo mode');
+
+  // 13. Loop from a JD (rule-based in demo mode).
+  console.log('\n13. Build a loop from a job description');
+  const sg = await call('POST', '/api/jd/suggest-loop', { role: 'backend', jd: 'Senior Java engineer for our payments platform. Spring Boot, PostgreSQL, Kafka, idempotent APIs, PCI compliance, on-call.' });
+  ok(sg.rounds.length >= 4 && sg.profileId === 'enterprise' && sg.focusSkills.length > 0, `suggested ${sg.rounds.join(' → ')}; style ${sg.profileId}; focus ${sg.focusSkills.join(', ')}`);
+
+  // 14. Spaced repetition schedule.
+  console.log('\n14. Spaced repetition schedules every progress item');
+  const prog = await call('GET', '/api/progress');
+  ok(prog.length > 0 && prog.every((p: any) => typeof p.dueAt === 'number' && typeof p.srBox === 'number'), `${prog.length} item(s) carry a box and due date`);
+  ok(prog.some((p: any) => p.srBox === 0 && p.due), 'weaknesses that recurred are back in box 0 and due');
+  const rq = await call('GET', '/api/review-queue');
+  ok(rq.items.length === prog.length && typeof rq.dueNow === 'number', `review queue: ${rq.dueNow} due now`);
+
+  // 15. Trends.
+  console.log('\n15. Trends over completed sessions');
+  const tr = await call('GET', '/api/trends');
+  ok(tr.sessions.length >= 3 && tr.sessions.every((x: any, i: number, a: any[]) => !i || a[i - 1].ts <= x.ts), `${tr.sessions.length} sessions in time order`);
+  ok(tr.sessions.some((x: any) => x.delivery !== undefined && x.wpm !== undefined), 'delivery score and pace included for recorded sessions');
+  ok(tr.skills.length > 0 && tr.skills.every((k: any) => k.attempts.every((a: any) => a.met <= a.total)), `${tr.skills.length} rubric skills tracked`);
+
+  // 16. Optional: one real Claude-backed drill.
   if (process.env.E2E_AI) {
-    console.log('\n11. Claude-backed drill (uses your Claude plan)');
+    console.log('\n16. Claude-backed drill (uses your Claude plan)');
     await call('PUT', '/api/settings', { forceDemo: false });
     const a = await call('POST', '/api/sessions', { role: 'fde', round: 'technical', format: 'drill', mode: 'mock' });
     ok(!a.session.demo, 'session is AI-backed');
@@ -252,6 +316,21 @@ async function main() {
     ok(last.source === 'ai', 'follow-up generated by Claude');
     const aEnd = await completeRound(a.session.id, () => 'I would validate the token issuer, audience and expiry, and map app roles to RBAC permissions.', 6);
     ok(aEnd.session.feedback.source === 'ai', `graded by Claude: ${aEnd.session.feedback.signal} — ${aEnd.session.feedback.summary}`);
+
+    console.log('\n17. Fresh questions from a web search (uses your Claude plan)');
+    const f = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock', fresh: true, company: 'Stripe' });
+    const g = f.current?.generated;
+    ok(f.session.fresh && g && f.session.plan[0].startsWith('g'), `generated: "${f.current?.prompt.slice(0, 100)}" — ${g?.basis} (${g?.urls.length} source(s))`);
+    const bank = await call('GET', '/api/questions/generated');
+    ok(bank.some((q: any) => q.id === f.session.plan[0]), 'saved to the question bank');
+    await call('DELETE', `/api/sessions/${f.session.id}`);
+
+    if (process.env.E2E_AI_CODING) {
+      console.log('\n18. Generated coding problem validated against a reference solution');
+      const r = await call('POST', '/api/questions/generate', { role: 'sde2', round: 'coding', count: 1, web: false });
+      const q = (await call('GET', '/api/questions/generated')).find((x: any) => x.id === r.ids[0]);
+      ok(q?.generated?.validated?.length > 0, `"${q?.prompt.slice(0, 80)}" — tested in ${q?.generated?.validated?.join(', ')}`);
+    }
   }
 
   await stopServer();

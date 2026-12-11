@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { api, go, type PracticeNext, type SessionSummary } from '../api';
+import { api, go, type LoopSuggestion, type PracticeNext, type ReviewQueue, type SessionSummary } from '../api';
 import { useApp } from '../main';
-import type { Loop, LoopRound, Mode, Role, RoundType } from '../../shared/types';
+import type { Loop, LoopRound, Mode, Profile, Role, RoundType } from '../../shared/types';
 import { ROLE_LABELS, ROUND_LABELS } from '../../shared/types';
 
 const ROLES: { id: Role; blurb: string }[] = [
   { id: 'backend', blurb: 'Java, Spring Boot, REST, SQL/PostgreSQL, concurrency, transactions, reliability' },
-  { id: 'sde2', blurb: 'Java DSA, implementation, debugging, testing, system design, ownership' },
+  { id: 'sde2', blurb: 'DSA (Java, Python or JavaScript), implementation, debugging, testing, system design, ownership' },
   { id: 'fde', blurb: 'Practical coding, auth & integrations, customer discovery, rollout, stakeholders' },
 ];
 
@@ -18,8 +18,18 @@ const ROUNDS_FOR: Record<Role, RoundType[]> = {
 
 type Format = 'drill' | 'round' | 'loop';
 
+// Rounds the AI can write fresh questions for (customer rounds use built-in briefs).
+const GENERATABLE: RoundType[] = ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'];
+
 export default function Home() {
-  const { settings, refresh } = useApp();
+  const { settings, refresh, ai } = useApp();
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [profileId, setProfileId] = useState('general');
+  const [company, setCompany] = useState('');
+  const [fresh, setFresh] = useState(false);
+  const [suggestion, setSuggestion] = useState<LoopSuggestion | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
+  const [rq, setRq] = useState<ReviewQueue | null>(null);
   const [role, setRole] = useState<Role>('backend');
   const [format, setFormat] = useState<Format>('round');
   const [round, setRound] = useState<RoundType>('technical');
@@ -39,8 +49,14 @@ export default function Home() {
       if (settings.role) setRole(settings.role);
       setJd(settings.jd || '');
       setDate(settings.interviewDate || '');
+      setProfileId(settings.profileId || 'general');
+      setCompany(settings.company || '');
+      setFresh(!!settings.freshQuestions);
     }
-  }, [settings?.role, settings?.jd, settings?.interviewDate]);
+  }, [settings?.role, settings?.jd, settings?.interviewDate, settings?.profileId, settings?.company, settings?.freshQuestions]);
+  useEffect(() => {
+    api.profiles().then(setProfiles);
+  }, []);
 
   useEffect(() => {
     api.defaultLoop(role).then(setLoopRounds);
@@ -51,11 +67,34 @@ export default function Home() {
     api.loops().then(setLoops);
     api.sessions().then((s) => setActive(s.filter((x) => x.status === 'active')));
     api.practiceNext().then(setPn).catch(() => {});
+    api.reviewQueue().then(setRq).catch(() => {});
   };
   useEffect(load, []);
 
+  const context = { role, jd, interviewDate: date, profileId, company, freshQuestions: fresh };
+  const aiOn = ai?.active === 'ai';
+  const freshApplies = aiOn && fresh && (format === 'loop' || GENERATABLE.includes(round));
+  const extras = { profileId, company: company.trim() || undefined, fresh: aiOn && fresh };
+
+  const suggest = async () => {
+    setSuggesting(true);
+    setErr('');
+    try {
+      const sg = await api.suggestLoop(role, jd);
+      setSuggestion(sg);
+      setLoopRounds(sg.rounds);
+      setProfileId(sg.profileId);
+      if (sg.company && !company) setCompany(sg.company);
+      setFormat('loop');
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setSuggesting(false);
+    }
+  };
+
   const saveContext = async () => {
-    await api.saveSettings({ role, jd, interviewDate: date });
+    await api.saveSettings(context);
     await refresh();
     api.practiceNext().then(setPn);
   };
@@ -64,13 +103,13 @@ export default function Home() {
     setBusy(true);
     setErr('');
     try {
-      await api.saveSettings({ role, jd, interviewDate: date });
+      await api.saveSettings(context);
       if (format === 'loop') {
-        const loop = await api.createLoop({ role, mode, jd: jd || undefined, interviewDate: date || undefined, rounds: loopRounds });
+        const loop = await api.createLoop({ role, mode, jd: jd || undefined, interviewDate: date || undefined, rounds: loopRounds, focusSkills: suggestion?.focusSkills, ...extras });
         const v = await api.continueLoop(loop.id);
         go(`/session/${v.session.id}`);
       } else {
-        const v = await api.start({ role, round, format, mode, jd: jd || undefined, interviewDate: date || undefined });
+        const v = await api.start({ role, round, format, mode, jd: jd || undefined, interviewDate: date || undefined, ...extras });
         go(`/session/${v.session.id}`);
       }
     } catch (e: any) {
@@ -130,6 +169,12 @@ export default function Home() {
           <div style={{ flex: 1, minWidth: 240 }}>
             <h2 style={{ marginBottom: 4 }}>Practice next</h2>
             <p className="muted" style={{ margin: 0 }}>{pn ? pn.reason : 'Loading…'}</p>
+            {rq && rq.items.length > 0 && (
+              <div style={{ margin: '4px 0' }}>
+                <span className={`badge ${rq.dueNow ? 'warn' : 'good'}`}>{rq.dueNow ? `${rq.dueNow} skill${rq.dueNow > 1 ? 's' : ''} due for review` : 'Nothing due'}</span>{' '}
+                {rq.next && <small className="muted">Next: {rq.next.skillLabel} on {new Date(rq.next.at).toLocaleDateString()}</small>}
+              </div>
+            )}
             {pn && (
               <small>
                 {pn.action === 'retest' ? 'Fresh-question retest (mock, no hints)' : pn.action === 'drill' ? '15-min coaching drill on a fresh question' : '15-min drill'} · {ROLE_LABELS[pn.role]} · {ROUND_LABELS[pn.round]}
@@ -177,6 +222,35 @@ export default function Home() {
           </div>
         </div>
 
+        <div className="grid2">
+          <div className="field">
+            <label htmlFor="profile">Interview style</label>
+            <select id="profile" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
+              {profiles.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+            <small className="muted" style={{ display: 'block', marginTop: 4 }}>{profiles.find((p) => p.id === profileId)?.blurb}</small>
+          </div>
+          <div className="field">
+            <label htmlFor="company">Target company (optional)</label>
+            <input id="company" value={company} onChange={(e) => setCompany(e.target.value)} placeholder="e.g. Stripe, Atlassian, a Series B fintech" maxLength={80} />
+            <small className="muted" style={{ display: 'block', marginTop: 4 }}>Steers fresh questions and the interviewer's style. The app never pretends to be that company.</small>
+          </div>
+        </div>
+
+        <div className="field">
+          <label className="row" style={{ margin: 0, fontWeight: 500 }}>
+            <input type="checkbox" style={{ width: 'auto' }} checked={fresh} disabled={!aiOn} onChange={(e) => setFresh(e.target.checked)} />
+            Fresh questions: let Claude {settings?.useWebSearch === false ? 'write' : 'search recent interview reports and write'} new questions{company.trim() ? ` for ${company.trim()}` : ''}{jd.trim() ? ' tailored to your JD' : ''}
+          </label>
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            {!aiOn
+              ? 'Needs the Claude CLI; demo mode uses the built-in question bank.'
+              : fresh && format !== 'loop' && !GENERATABLE.includes(round)
+                ? 'Customer-simulation rounds use the built-in briefs, so this round will use the bank.'
+                : 'Takes about 30 s to 2 min longer to start, and uses more of your plan. New questions are saved to your bank for later sessions.'}
+          </small>
+        </div>
+
         {format !== 'loop' ? (
           <div className="field">
             <label>Round</label>
@@ -221,14 +295,26 @@ export default function Home() {
               <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
             <div className="field" style={{ alignSelf: 'end' }}>
-              <button onClick={saveContext}>Save as my target interview</button>
+              <div className="row">
+                <button onClick={saveContext}>Save as my target interview</button>
+                <button onClick={suggest} disabled={suggesting || jd.trim().length < 40} title="Plan the rounds this company most likely runs">
+                  {suggesting ? 'Reading the JD…' : 'Build a loop from this JD'}
+                </button>
+              </div>
             </div>
           </div>
+          {suggestion && (
+            <div className="notice info" style={{ marginTop: 6 }}>
+              <strong>Suggested loop{suggestion.source === 'demo' ? ' (rule-based)' : ''}:</strong> {suggestion.summary}
+              {suggestion.focusSkills.length > 0 && <div><small>Focus: {suggestion.focusSkills.join(', ')}</small></div>}
+              <div><small>The rounds and interview style above were updated. Tick “Fresh questions” to have each round's questions written for this JD.</small></div>
+            </div>
+          )}
         </details>
 
         {err && <div className="notice bad" style={{ marginBottom: 8 }}>{err}</div>}
         <button className="primary" disabled={busy || (format === 'loop' && !loopRounds.length)} onClick={start}>
-          {busy ? 'Starting…' : format === 'loop' ? 'Start interview loop' : 'Start'}
+          {busy ? (freshApplies ? 'Finding fresh questions… (up to 2 min)' : 'Starting…') : format === 'loop' ? 'Start interview loop' : 'Start'}
         </button>
       </div>
     </div>

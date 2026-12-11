@@ -13,6 +13,13 @@ export type Mode = 'mock' | 'coaching';
 export type Format = 'drill' | 'round';
 export type SelfStatus = 'needs_work' | 'practicing' | 'ready_for_retest' | 'passed';
 export type Source = 'ai' | 'demo';
+export type Language = 'java' | 'python' | 'javascript';
+
+export const LANGUAGE_LABELS: Record<Language, string> = {
+  java: 'Java',
+  python: 'Python',
+  javascript: 'JavaScript',
+};
 
 export const ROLE_LABELS: Record<Role, string> = {
   backend: 'Senior Java Backend Engineer',
@@ -127,6 +134,7 @@ export interface HintRecord {
 }
 
 export interface RunResult {
+  language?: Language;
   ok: boolean;
   compiled: boolean;
   passed: number;
@@ -149,6 +157,8 @@ export interface DesignEdge {
 
 export interface Artifacts {
   code?: string;
+  language?: Language;
+  codeByLang?: Partial<Record<Language, string>>;
   lastRun?: RunResult;
   design?: Record<string, string>; // structured design pad sections
   sketch?: { boxes: DesignBox[]; edges: DesignEdge[] };
@@ -220,6 +230,10 @@ export interface Session {
   targetSkill?: string;
   progressItemId?: string;
   isRetest?: boolean;
+  profileId?: string;
+  company?: string;
+  /** Questions were generated for this session (web search / JD) rather than drawn from the bank. */
+  fresh?: boolean;
   plan: string[]; // question ids
   qIndex: number;
   followups: Record<string, number>;
@@ -249,6 +263,10 @@ export interface Loop {
   id: string;
   role: Role;
   mode: Mode;
+  profileId?: string;
+  company?: string;
+  fresh?: boolean;
+  focusSkills?: string[];
   jd?: string;
   interviewDate?: string;
   rounds: LoopRound[];
@@ -283,6 +301,9 @@ export interface ProgressItem {
   notes: string;
   verified: VerifiedAttempt[];
   usedQuestionIds: string[];
+  /** Spaced repetition: Leitner box 0-5 and when the skill is next due for review. */
+  srBox?: number;
+  dueAt?: number;
   sourceSessionId: string;
   createdAt: number;
   updatedAt: number;
@@ -310,6 +331,61 @@ export interface Settings {
   jd?: string;
   interviewDate?: string;
   role?: Role;
+  profileId?: string;
+  company?: string;
+  freshQuestions?: boolean;
+  useWebSearch?: boolean;
+  codeLanguage?: Language;
+}
+
+/** Interview style: changes the question mix, interviewer tone and grading bar. */
+export interface Profile {
+  id: string;
+  label: string;
+  blurb: string;
+  interviewer: string;
+  bar: string;
+  difficultyBias: -1 | 0 | 1;
+  boostSkills: string[];
+  boostTags: string[];
+  followupDelta: number;
+}
+
+/** Where an AI-written question came from. */
+export interface GeneratedMeta {
+  at: number;
+  by: 'web' | 'jd' | 'ai';
+  company?: string;
+  profileId?: string;
+  basis: string;
+  urls: string[];
+  validated?: Language[];
+}
+
+export interface TrendSession {
+  id: string;
+  ts: number;
+  role: Role;
+  round: RoundType;
+  technical: number;
+  reasoning: number;
+  clarity: number;
+  delivery?: number;
+  wpm?: number;
+  fillersPerMin?: number;
+  thinkingSec?: number;
+  longPauses?: number;
+}
+
+export interface TrendSkill {
+  skill: string;
+  label: string;
+  attempts: { ts: number; sessionId: string; met: number; total: number }[];
+}
+
+export interface Trends {
+  sessions: TrendSession[];
+  skills: TrendSkill[];
 }
 
 export interface WhisperStatus {

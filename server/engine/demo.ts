@@ -1,11 +1,30 @@
 // Demo interviewer: rule-based follow-ups, hints and keyword-rubric grading.
 // Used when Claude is unavailable or demo mode is forced, and as a fallback
 // when an AI call fails.
-import type { Feedback, Improvement, PointResult, QuestionResult, Session, Story } from '../../shared/types.js';
+import type { Feedback, Improvement, PointResult, QuestionResult, Session, Story, Turn } from '../../shared/types.js';
 import { getQuestion, rubricFor, analyzeJd, type RubricPoint } from './bank.js';
-import { CODING_MAP } from '../content/coding.js';
+import { getProblem } from '../content/coding.js';
 import { SKILLS } from '../content/skills.js';
 import type { Question } from '../content/questions.js';
+
+/**
+ * A short question back to the interviewer ("Could you be more specific about the
+ * requirement?") rather than an answer. Asking one is good practice, so it must
+ * never be graded as a thin answer. Browser speech-to-text drops the "?", so we
+ * also look at how the sentence starts.
+ */
+export function isClarifyingQuestion(text: string): boolean {
+  const t = text.trim();
+  const words = t.split(/\s+/).filter(Boolean).length;
+  if (!t || words > 40) return false;
+  if (/\?\s*$/.test(t)) return true;
+  return /^(?:(?:so|okay|ok|sorry|just|um|uh)[,\s]+)*(?:could|can|would|should|may|do|does|did|is|are|am|will|what|which|how|when|who|where|to clarify|just to clarify|let me clarify|i want to clarify)\b/i.test(t);
+}
+
+/** The text to judge a candidate turn by: Whisper's verbatim transcript when available. */
+export function bestText(t: Turn): string {
+  return t.audio?.whisper?.status === 'done' && t.audio.whisper.text ? t.audio.whisper.text : t.text;
+}
 
 export function answersFor(session: Session, qid: string): string[] {
   return session.turns.filter((t) => t.who === 'candidate' && t.kind === 'answer' && t.questionId === qid).map((t) => t.text);
@@ -80,7 +99,7 @@ export function demoFollowup(session: Session, q: Question, latest: string, stor
 }
 
 export function demoHint(session: Session, q: Question, level: number): string {
-  const problem = q.problemId ? CODING_MAP[q.problemId] : undefined;
+  const problem = q.problemId ? getProblem(q.problemId) : undefined;
   const text = evidenceText(session, q);
   const firstMissing = rubricFor(q).find((p) => !matchPoint(p, text).met);
   if (level === 1) return q.nudge;
@@ -152,7 +171,7 @@ export function pacingNotes(session: Session): string[] {
     const mins = t.durationSec ? t.durationSec / 60 : words / 140;
     if (mins > 3 && session.round !== 'coding' && session.round !== 'system_design')
       notes.push(`One answer ran about ${mins.toFixed(1)} min (${words} words). Aim for under 2–2.5 min and let the interviewer pull detail.`);
-    else if (words < 25 && t.questionId) notes.push(`A ${words}-word answer was too thin to assess — add your reasoning and one concrete example.`);
+    else if (words < 25 && t.questionId && !isClarifyingQuestion(bestText(t))) notes.push(`A ${words}-word answer was too thin to assess — add your reasoning and one concrete example.`);
   });
   const elapsed = ((session.endedAt || Date.now()) - session.startedAt) / 60000;
   if (elapsed > session.durationMin * 1.15) notes.push(`The round took ${Math.round(elapsed)} min against a ${session.durationMin}-min budget.`);

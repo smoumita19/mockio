@@ -3,8 +3,8 @@ import { api, go, type SessionView } from '../api';
 import { useApp } from '../main';
 import { useRecognition, speak, stopSpeaking, synthesisSupported } from '../speech';
 import { AnswerRecorder, recordingSupported } from '../recorder';
-import type { Artifacts, RunResult, Story, Turn } from '../../shared/types';
-import { ROLE_LABELS, ROUND_LABELS } from '../../shared/types';
+import type { Artifacts, GeneratedMeta, Language, RunResult, Story, Turn } from '../../shared/types';
+import { LANGUAGE_LABELS, ROLE_LABELS, ROUND_LABELS } from '../../shared/types';
 import CodeEditor from '../components/CodeEditor';
 import { DesignSections, SketchPad } from '../components/DesignPad';
 
@@ -211,8 +211,9 @@ export default function Room({ id }: { id: string }) {
     if (!view?.problem) return;
     setRunning(true);
     try {
-      const r = await api.runCode({ sessionId: id, problemId: view.problem.id, code: art.code || '' });
-      setArt((a) => ({ ...a, lastRun: r }));
+      const language = art.language || view.problem.languages[0] || 'java';
+      const r = await api.runCode({ sessionId: id, problemId: view.problem.id, code: art.code || '', language });
+      setArt((a) => ({ ...a, lastRun: r, codeByLang: { ...(a.codeByLang || {}), [language]: a.code } }));
     } catch (e: any) {
       setErr(e.message);
     } finally {
@@ -223,13 +224,20 @@ export default function Room({ id }: { id: string }) {
   const tabs = useMemo(() => {
     if (!view) return [];
     const t: [string, string][] = [];
-    if (view.problem) t.push(['code', 'Java editor']);
+    if (view.problem) t.push(['code', 'Code editor']);
     if (view.session.round === 'system_design') t.push(['design', 'Design notes'], ['sketch', 'Sketch']);
     if (view.brief) t.push(['brief', 'Brief & notes']);
     if (['project', 'behavioral', 'recruiter', 'technical', 'system_design'].includes(view.session.round)) t.push(['stories', 'Story bank']);
     t.push(['notes', 'Scratch notes']);
     return t;
   }, [view?.session.id]);
+
+  const lang: Language = art.language || view?.problem?.languages[0] || 'java';
+  const switchLang = (next: Language) => {
+    if (!view?.problem || next === lang) return;
+    const codeByLang = { ...(art.codeByLang || {}), [lang]: art.code };
+    updateArt({ language: next, code: codeByLang[next] ?? view.problem.starters[next] ?? '', codeByLang });
+  };
 
   if (err && !view) return <div className="page"><div className="notice bad">{err}</div></div>;
   if (!view || !s) return <div className="page muted">Loading…</div>;
@@ -245,6 +253,8 @@ export default function Room({ id }: { id: string }) {
         {s.isRetest && <span className="badge warn">Fresh retest — no hints</span>}
         {s.format === 'drill' && !s.isRetest && <span className="badge">15-min drill</span>}
         {s.demo && <span className="badge warn">Demo interviewer</span>}
+        {s.fresh && <span className="badge info" title="Questions generated for this session">Fresh questions</span>}
+        {s.company && <span className="badge">{s.company}</span>}
         <span className="muted">Question {Math.min(s.qIndex + 1, s.plan.length)} of {s.plan.length}</span>
         <span className="spacer" />
         <span className={`timer ${elapsed > budget ? 'over' : ''}`}>{fmt(elapsed)} / {fmt(budget)}</span>
@@ -273,6 +283,7 @@ export default function Room({ id }: { id: string }) {
             {thinking && <div className="thinking">{thinking}</div>}
           </div>
 
+          {current?.generated && <SourceLine g={current.generated} />}
           {canAnswer ? (
             <div className="composer">
               {rec.error && !(recordingSupported && whisperOn && !rec.supported) && <div className="notice warn" style={{ marginBottom: 8 }}>{rec.error}</div>}
@@ -354,10 +365,17 @@ export default function Room({ id }: { id: string }) {
               <div className="row">
                 <strong>{view.problem.title}</strong>
                 <span className="spacer" />
-                <button className="small ghost" onClick={() => updateArt({ code: view.problem!.starter })}>Reset to starter</button>
-                <button className="primary small" onClick={runTests} disabled={running}>{running ? 'Compiling & running…' : '▶ Run tests'}</button>
+                {view.problem.languages.length > 1 ? (
+                  <select aria-label="Language" value={lang} onChange={(e) => switchLang(e.target.value as Language)} style={{ width: 'auto' }}>
+                    {view.problem.languages.map((l) => <option key={l} value={l}>{LANGUAGE_LABELS[l]}</option>)}
+                  </select>
+                ) : (
+                  <span className="badge">{LANGUAGE_LABELS[lang]}</span>
+                )}
+                <button className="small ghost" onClick={() => updateArt({ code: view.problem!.starters[lang] || '' })}>Reset to starter</button>
+                <button className="primary small" onClick={runTests} disabled={running}>{running ? (lang === 'java' ? 'Compiling & running…' : 'Running…') : '▶ Run tests'}</button>
               </div>
-              <CodeEditor value={art.code ?? view.problem.starter} onChange={(code) => updateArt({ code })} />
+              <CodeEditor key={lang} language={lang} value={art.code ?? view.problem.starters[lang] ?? ''} onChange={(code) => updateArt({ code })} />
               {art.lastRun && <RunOutput r={art.lastRun} />}
               <small className="muted">Talk through clarifications and approach in the answer box; the interviewer sees your code and test results.</small>
             </div>
@@ -427,6 +445,18 @@ function Message({ t, onReplay }: { t: Turn; onReplay: () => void }) {
   );
 }
 
+export function SourceLine({ g }: { g: GeneratedMeta }) {
+  return (
+    <div className="source-line">
+      <span className="badge info">{g.by === 'web' ? 'From recent interview reports' : g.by === 'jd' ? 'From your JD' : 'AI-written'}</span>
+      <small className="muted">{g.basis}</small>
+      {g.urls.slice(0, 3).map((u, i) => (
+        <a key={u} href={u} target="_blank" rel="noreferrer noopener"><small>source {i + 1}</small></a>
+      ))}
+    </div>
+  );
+}
+
 export function RunOutput({ r }: { r: RunResult }) {
   return (
     <div className="card" style={{ boxShadow: 'none', padding: '0.6rem 0.8rem' }}>
@@ -434,8 +464,9 @@ export function RunOutput({ r }: { r: RunResult }) {
         {r.compiled ? (
           <span className={`badge ${r.ok ? 'good' : 'bad'}`}>{r.passed}/{r.total} tests passed</span>
         ) : (
-          <span className="badge bad">Did not compile</span>
+          <span className="badge bad">{r.language && r.language !== 'java' ? 'Did not run' : 'Did not compile'}</span>
         )}
+        {r.language && <span className="badge">{LANGUAGE_LABELS[r.language]}</span>}
         <small className="muted">{new Date(r.ts).toLocaleTimeString()}</small>
       </div>
       <div className="run-out">

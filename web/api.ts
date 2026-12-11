@@ -1,4 +1,6 @@
-import type { AiStatus, AudioMetrics, Loop, ProgressItem, Session, Settings, Story, RoundType, Role, WhisperResult, WhisperStatus } from '../shared/types';
+import type {
+  AiStatus, AudioMetrics, GeneratedMeta, Language, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, WhisperResult, WhisperStatus,
+} from '../shared/types';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const r = await fetch(url, {
@@ -21,10 +23,10 @@ export interface Brief {
 
 export interface SessionView {
   session: Session;
-  current: { id: string; prompt: string; storyPrompt: boolean; persona?: string; rubric: string[] } | null;
+  current: { id: string; prompt: string; storyPrompt: boolean; persona?: string; rubric: string[]; generated?: GeneratedMeta } | null;
   brief: Brief | null;
-  problem: { id: string; title: string; starter: string } | null;
-  questions: { id: string; prompt: string; persona?: string }[];
+  problem: { id: string; title: string; starter: string; languages: Language[]; starters: Partial<Record<Language, string>> } | null;
+  questions: { id: string; prompt: string; persona?: string; generated?: GeneratedMeta }[];
   reason?: string;
 }
 
@@ -48,7 +50,39 @@ export interface SessionSummary {
   firstQuestion?: string;
 }
 
-export type ProgressView = ProgressItem & { recheckDue: boolean; freshAvailable: boolean };
+export type ProgressView = ProgressItem & { recheckDue: boolean; due: boolean; freshAvailable: boolean };
+
+export interface GeneratedQuestion {
+  id: string;
+  round: RoundType;
+  roles: Role[];
+  prompt: string;
+  difficulty: number;
+  skills: string[];
+  generated?: GeneratedMeta;
+}
+
+export interface ReviewQueue {
+  dueNow: number;
+  next?: { at: number; skillLabel: string };
+  items: { id: string; skillLabel: string; dueAt: number; box: number }[];
+}
+
+export interface LoopSuggestion {
+  rounds: RoundType[];
+  focusSkills: string[];
+  profileId: string;
+  company: string;
+  summary: string;
+  source: 'ai' | 'demo';
+}
+
+export interface StartExtras {
+  profileId?: string;
+  company?: string;
+  fresh?: boolean;
+  language?: Language;
+}
 
 export interface PracticeNext {
   item?: ProgressItem;
@@ -60,14 +94,15 @@ export interface PracticeNext {
 }
 
 export const api = {
-  status: () => req<{ ai: AiStatus; whisper: WhisperStatus; settings: Settings; dataFile: string }>('GET', '/api/status'),
+  status: () => req<{ ai: AiStatus; whisper: WhisperStatus; settings: Settings; dataFile: string; runtimes: Record<Language, boolean> }>('GET', '/api/status'),
+  profiles: () => req<Profile[]>('GET', '/api/profiles'),
   saveSettings: (s: Partial<Settings>) => req<{ settings: Settings; ai: AiStatus }>('PUT', '/api/settings', s),
   testAi: () => req<{ ok: boolean; msg: string; ms: number }>('POST', '/api/ai/test'),
   skills: () => req<Record<string, { id: string; label: string; kind: string }>>('GET', '/api/skills'),
 
   sessions: () => req<SessionSummary[]>('GET', '/api/sessions'),
   session: (id: string) => req<SessionView>('GET', `/api/sessions/${id}`),
-  start: (b: { role: Role; round: RoundType; format: 'drill' | 'round'; mode: 'mock' | 'coaching'; jd?: string; interviewDate?: string }) =>
+  start: (b: { role: Role; round: RoundType; format: 'drill' | 'round'; mode: 'mock' | 'coaching'; jd?: string; interviewDate?: string } & StartExtras) =>
     req<SessionView>('POST', '/api/sessions', b),
   answer: (id: string, b: { text: string; durationSec?: number; viaVoice?: boolean; storyId?: string; audioId?: string; metrics?: AudioMetrics }) =>
     req<SessionView>('POST', `/api/sessions/${id}/answer`, b),
@@ -84,12 +119,12 @@ export const api = {
   },
   transcribe: (id: string, audioId: string) => req<WhisperResult>('POST', `/api/sessions/${id}/audio/${audioId}/transcribe`),
   deleteSession: (id: string) => req('DELETE', `/api/sessions/${id}`),
-  runCode: (b: { sessionId: string; problemId: string; code: string }) =>
+  runCode: (b: { sessionId: string; problemId: string; code: string; language: Language }) =>
     req<NonNullable<Session['artifacts']['lastRun']>>('POST', '/api/code/run', b),
 
   loops: () => req<Loop[]>('GET', '/api/loops'),
   defaultLoop: (role: Role) => req<RoundType[]>('GET', `/api/loops/default/${role}`),
-  createLoop: (b: { role: Role; mode: 'mock' | 'coaching'; jd?: string; interviewDate?: string; rounds: RoundType[] }) =>
+  createLoop: (b: { role: Role; mode: 'mock' | 'coaching'; jd?: string; interviewDate?: string; rounds: RoundType[]; focusSkills?: string[] } & StartExtras) =>
     req<Loop>('POST', '/api/loops', b),
   updateLoop: (id: string, b: Partial<Loop>) => req<Loop>('PUT', `/api/loops/${id}`, b),
   deleteLoop: (id: string) => req('DELETE', `/api/loops/${id}`),
@@ -100,6 +135,13 @@ export const api = {
   deleteProgress: (id: string) => req('DELETE', `/api/progress/${id}`),
   startProgress: (id: string, kind: 'drill' | 'retest') => req<SessionView>('POST', `/api/progress/${id}/start`, { kind }),
   practiceNext: () => req<PracticeNext>('GET', '/api/practice-next'),
+  reviewQueue: () => req<ReviewQueue>('GET', '/api/review-queue'),
+  trends: () => req<Trends>('GET', '/api/trends'),
+  generated: () => req<GeneratedQuestion[]>('GET', '/api/questions/generated'),
+  generate: (b: { role: Role; round: RoundType; count: number; company?: string; jd?: string; profileId?: string; web?: boolean }) =>
+    req<{ created: number; ids: string[] }>('POST', '/api/questions/generate', b),
+  retireGenerated: (id: string) => req('DELETE', `/api/questions/generated/${id}`),
+  suggestLoop: (role: Role, jd: string) => req<LoopSuggestion>('POST', '/api/jd/suggest-loop', { role, jd }),
   startPracticeNext: () => req<SessionView>('POST', '/api/practice-next/start'),
 
   stories: () => req<Story[]>('GET', '/api/stories'),

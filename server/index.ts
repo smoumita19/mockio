@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
-import type { Loop, ProgressItem, Role, RoundType, Session, Settings, Story } from '../shared/types.js';
+import type { Language, Loop, ProgressItem, Role, RoundType, Session, Settings, Story } from '../shared/types.js';
 import { store, uid } from './store.js';
 import {
   aiStatus, endSession, getSettings, nextQuestion, requestHint, startSession, submitAnswer, updateArtifacts,
@@ -10,10 +10,14 @@ import {
 import { whisperStatus } from './whisper.js';
 import { callClaude } from './engine/claude.js';
 import { defaultLoop, getQuestion, briefFor, rubricFor } from './engine/bank.js';
-import { practiceNext, roundForSkill, hasFreshQuestion, recheckDue } from './engine/progress.js';
-import { runJava } from './javaRunner.js';
+import { practiceNext, roundForSkill, hasFreshQuestion, recheckDue, ensureSchedule, isDue, reviewQueue } from './engine/progress.js';
+import { runCode, runtimes } from './codeRunner.js';
 import { SKILLS } from './content/skills.js';
-import { CODING_MAP } from './content/coding.js';
+import { getProblem, languagesFor, starterFor } from './content/coding.js';
+import { PROFILES } from './content/profiles.js';
+import { GENERATABLE, generateQuestions, deleteGenerated, suggestLoop, demoLoopSuggestion } from './engine/generate.js';
+import { trends } from './engine/trends.js';
+import type { Question } from './content/questions.js';
 import { seedStories } from './content/stories.js';
 
 const app = express();
@@ -31,8 +35,22 @@ const wrap = (fn: (req: express.Request, res: express.Response) => any) => async
 seedStories();
 
 // ── Meta ───────────────────────────────────────────────────────────────
-app.get('/api/status', wrap(() => ({ ai: aiStatus(), whisper: whisperStatus(true), settings: getSettings(), dataFile: store.file })));
+app.get('/api/status', wrap(async () => ({ ai: aiStatus(), whisper: whisperStatus(true), settings: getSettings(), dataFile: store.file, runtimes: await runtimes() })));
 app.get('/api/skills', wrap(() => SKILLS));
+app.get('/api/profiles', wrap(() => PROFILES));
+
+const LANGS: Language[] = ['java', 'python', 'javascript'];
+const ROLES: Role[] = ['backend', 'sde2', 'fde'];
+/** Options shared by every way of starting a session. */
+function startExtras(b: any) {
+  const settings = getSettings();
+  return {
+    profileId: typeof b.profileId === 'string' ? b.profileId : settings.profileId,
+    company: typeof b.company === 'string' ? b.company.slice(0, 80) : settings.company,
+    fresh: typeof b.fresh === 'boolean' ? b.fresh : !!settings.freshQuestions,
+    language: LANGS.includes(b.language) ? (b.language as Language) : settings.codeLanguage,
+  };
+}
 
 app.put('/api/settings', wrap((req) => {
   const next: Settings = { ...getSettings(), ...req.body };
@@ -49,15 +67,19 @@ app.post('/api/ai/test', wrap(async () => {
 // ── Sessions ───────────────────────────────────────────────────────────
 function decorate(s: Session) {
   const q = s.phase === 'question' ? getQuestion(s.plan[s.qIndex]) : undefined;
-  const planQs = s.plan.map((id) => getQuestion(id)!);
+  const planQs = s.plan.map((id) => getQuestion(id)).filter((x): x is Question => !!x);
   const brief = planQs.map((x) => briefFor(x)).find(Boolean);
   const problemId = planQs.find((x) => x.problemId)?.problemId;
+  const problem = problemId ? getProblem(problemId) : undefined;
+  const languages = problem ? languagesFor(problem) : [];
   return {
     session: s,
-    current: q ? { id: q.id, prompt: q.prompt, storyPrompt: !!q.storyPrompt, persona: q.persona, rubric: rubricFor(q).map((p) => p.label) } : null,
+    current: q ? { id: q.id, prompt: q.prompt, storyPrompt: !!q.storyPrompt, persona: q.persona, rubric: rubricFor(q).map((p) => p.label), generated: q.generated } : null,
     brief: brief || null,
-    problem: problemId ? { id: problemId, title: CODING_MAP[problemId].title, starter: CODING_MAP[problemId].starter } : null,
-    questions: planQs.map((x) => ({ id: x.id, prompt: x.prompt, persona: x.persona })),
+    problem: problem
+      ? { id: problem.id, title: problem.title, starter: problem.starter, languages, starters: Object.fromEntries(languages.map((l) => [l, starterFor(problem, l)])) }
+      : null,
+    questions: planQs.map((x) => ({ id: x.id, prompt: x.prompt, persona: x.persona, skills: x.skills.map((r) => (typeof r === 'string' ? r : r[0])), generated: x.generated })),
   };
 }
 
@@ -74,10 +96,10 @@ app.get('/api/sessions', wrap(() =>
     })),
 ));
 
-app.post('/api/sessions', wrap((req) => {
+app.post('/api/sessions', wrap(async (req) => {
   const b = req.body;
-  if (!['backend', 'sde2', 'fde'].includes(b.role)) throw new Error('Pick a role');
-  const s = startSession({ role: b.role, round: b.round, format: b.format || 'round', mode: b.mode || 'mock', jd: b.jd, interviewDate: b.interviewDate });
+  if (!ROLES.includes(b.role)) throw new Error('Pick a role');
+  const s = await startSession({ role: b.role, round: b.round, format: b.format || 'round', mode: b.mode || 'mock', jd: b.jd, interviewDate: b.interviewDate, ...startExtras(b) });
   return decorate(s);
 }));
 
@@ -112,10 +134,61 @@ app.delete('/api/sessions/:id', wrap((req) => {
 
 app.post('/api/code/run', wrap(async (req) => {
   const { sessionId, problemId, code } = req.body;
-  const result = await runJava(problemId, code);
-  if (sessionId) updateArtifacts(sessionId, { code, lastRun: result });
+  const language: Language = LANGS.includes(req.body.language) ? req.body.language : 'java';
+  const result = await runCode(problemId, language, String(code ?? ''));
+  if (sessionId) {
+    const s = store.get<Session>('sessions', sessionId);
+    updateArtifacts(sessionId, { code, language, codeByLang: { ...(s?.artifacts.codeByLang || {}), [language]: code }, lastRun: result });
+  }
   return result;
 }));
+
+// ── AI-generated questions ─────────────────────────────────────────────
+app.get('/api/questions/generated', wrap(() =>
+  store
+    .all<Question>('questions')
+    .filter((q) => !q.retired)
+    .sort((a, b) => (b.generated?.at || 0) - (a.generated?.at || 0))
+    .map((q) => ({ id: q.id, round: q.round, roles: q.roles, prompt: q.prompt, difficulty: q.difficulty, skills: q.skills.map((r) => (typeof r === 'string' ? r : r[0])), generated: q.generated })),
+));
+app.post('/api/questions/generate', wrap(async (req) => {
+  const b = req.body;
+  const settings = getSettings();
+  if (aiStatus().active !== 'ai') throw new Error('Generating questions needs the Claude CLI (demo mode is on).');
+  if (!ROLES.includes(b.role)) throw new Error('Pick a role');
+  if (!GENERATABLE.includes(b.round)) throw new Error('This round cannot be generated');
+  const qs = await generateQuestions({
+    role: b.role,
+    round: b.round,
+    count: Number(b.count) || 3,
+    model: settings.model,
+    web: typeof b.web === 'boolean' ? b.web : settings.useWebSearch !== false,
+    jd: b.jd || undefined,
+    company: b.company || undefined,
+    profileId: b.profileId,
+    background: settings.background,
+  });
+  return { created: qs.length, ids: qs.map((q) => q.id) };
+}));
+app.delete('/api/questions/generated/:id', wrap((req) => {
+  deleteGenerated(req.params.id as string);
+  return { ok: true };
+}));
+
+app.post('/api/jd/suggest-loop', wrap(async (req) => {
+  const { role, jd } = req.body;
+  if (!ROLES.includes(role)) throw new Error('Pick a role');
+  if (!jd || String(jd).trim().length < 40) throw new Error('Paste a job description first');
+  if (aiStatus().active !== 'ai') return demoLoopSuggestion(role, jd);
+  try {
+    return await suggestLoop(role, String(jd), getSettings().model);
+  } catch (e: any) {
+    console.warn('[jd] falling back to rules:', e.message);
+    return demoLoopSuggestion(role, jd);
+  }
+}));
+
+app.get('/api/trends', wrap(() => trends()));
 
 // ── Loops ──────────────────────────────────────────────────────────────
 app.get('/api/loops', wrap(() => store.all<Loop>('loops').sort((a, b) => b.createdAt - a.createdAt)));
@@ -125,6 +198,7 @@ app.post('/api/loops', wrap((req) => {
   const rounds: RoundType[] = b.rounds?.length ? b.rounds : defaultLoop(b.role);
   const loop: Loop = {
     id: uid('l'), role: b.role, mode: b.mode || 'mock', jd: b.jd, interviewDate: b.interviewDate,
+    profileId: b.profileId, company: b.company, fresh: !!b.fresh, focusSkills: Array.isArray(b.focusSkills) ? b.focusSkills.filter((x: string) => SKILLS[x]) : undefined,
     rounds: rounds.map((r) => ({ round: r, status: 'pending' })), createdAt: Date.now(), status: 'active',
   };
   return store.put('loops', loop.id, loop);
@@ -142,7 +216,7 @@ app.delete('/api/loops/:id', wrap((req) => {
   return { ok: true };
 }));
 /** Resume a loop: returns the in-progress session, or starts the next pending round. */
-app.post('/api/loops/:id/continue', wrap((req) => {
+app.post('/api/loops/:id/continue', wrap(async (req) => {
   const loop = store.get<Loop>('loops', req.params.id as string);
   if (!loop) throw new Error('Loop not found');
   const idx = loop.rounds.findIndex((r) => r.status === 'in_progress' || r.status === 'pending');
@@ -152,7 +226,10 @@ app.post('/api/loops/:id/continue', wrap((req) => {
     const s = store.get<Session>('sessions', r.sessionId);
     if (s && s.status === 'active') return decorate(s);
   }
-  const s = startSession({ role: loop.role, round: r.round, format: 'round', mode: loop.mode, jd: loop.jd, interviewDate: loop.interviewDate, loopId: loop.id, loopRoundIndex: idx });
+  const s = await startSession({
+    role: loop.role, round: r.round, format: 'round', mode: loop.mode, jd: loop.jd, interviewDate: loop.interviewDate, loopId: loop.id, loopRoundIndex: idx,
+    ...startExtras({ profileId: loop.profileId, company: loop.company, fresh: loop.fresh }),
+  });
   return decorate(s);
 }));
 
@@ -162,8 +239,10 @@ app.get('/api/progress', wrap(() => {
   return store
     .all<ProgressItem>('progress')
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .map((p) => ({ ...p, recheckDue: recheckDue(p, settings), freshAvailable: hasFreshQuestion(p) }));
+    .map((p) => ensureSchedule(p, settings))
+    .map((p) => ({ ...p, recheckDue: recheckDue(p, settings), due: isDue(p, settings), freshAvailable: hasFreshQuestion(p) || aiStatus().active === 'ai' }));
 }));
+app.get('/api/review-queue', wrap(() => reviewQueue(getSettings())));
 app.put('/api/progress/:id', wrap((req) => {
   const p = store.get<ProgressItem>('progress', req.params.id as string);
   if (!p) throw new Error('Not found');
@@ -178,12 +257,13 @@ app.delete('/api/progress/:id', wrap((req) => {
   store.remove('progress', req.params.id as string);
   return { ok: true };
 }));
-app.post('/api/progress/:id/start', wrap((req) => {
+app.post('/api/progress/:id/start', wrap(async (req) => {
   const p = store.get<ProgressItem>('progress', req.params.id as string);
   if (!p) throw new Error('Not found');
   const retest = req.body.kind === 'retest';
   const settings = getSettings();
-  const s = startSession({
+  const s = await startSession({
+    ...startExtras({ fresh: false }),
     role: p.role,
     round: roundForSkill(p.role, p.skill, p.round, p.usedQuestionIds),
     format: 'drill',
@@ -197,10 +277,11 @@ app.post('/api/progress/:id/start', wrap((req) => {
   return decorate(s);
 }));
 app.get('/api/practice-next', wrap(() => practiceNext(getSettings())));
-app.post('/api/practice-next/start', wrap(() => {
+app.post('/api/practice-next/start', wrap(async () => {
   const settings = getSettings();
   const pn = practiceNext(settings);
-  const s = startSession({
+  const s = await startSession({
+    ...startExtras({ fresh: false }),
     role: pn.role,
     round: pn.round,
     format: 'drill',

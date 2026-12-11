@@ -1,7 +1,7 @@
 // Seeded question bank. Rubric points come from skills; questions add
 // specific evidence keywords. Every domain skill has 2+ questions so a
 // retest can always use a fresh question for the same skill.
-import type { Role, RoundType } from '../../shared/types.js';
+import type { GeneratedMeta, Role, RoundType } from '../../shared/types.js';
 
 export type SkillRef = string | [string, string[]];
 
@@ -19,6 +19,8 @@ export interface Question {
   briefId?: string;
   problemId?: string;
   storyPrompt?: boolean; // suggest picking a story from the story bank
+  generated?: GeneratedMeta; // set on AI-written questions (stored in the 'questions' collection)
+  retired?: boolean; // removed from the bank by the user; kept so old sessions still render
 }
 
 const ALL: Role[] = ['backend', 'sde2', 'fde'];

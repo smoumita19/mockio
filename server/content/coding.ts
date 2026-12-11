@@ -1,15 +1,39 @@
-// Coding problems. The candidate edits Solution.java; Main.java is the
-// harness that prints PASS/FAIL lines and a final RESULT line.
+// Coding problems. Java: the candidate edits Solution.java and Main.java is a
+// hand-written harness. Python and JavaScript share one language-neutral
+// test spec (see runners in codeRunner.ts). Every harness prints PASS/FAIL
+// lines and a final RESULT line.
+import type { GeneratedMeta, Language } from '../../shared/types.js';
+import { store } from '../store.js';
+
+export interface FnCase {
+  name: string;
+  args: unknown[];
+  expected: unknown;
+  /** 'sorted': compare arrays ignoring order. */
+  compare?: 'exact' | 'sorted';
+}
+export interface ClassScenario {
+  name: string;
+  ctor: unknown[];
+  calls: { method: string; args: unknown[]; expected?: unknown }[];
+}
+export type CaseSpec =
+  | { kind: 'fn'; method: string; cases: FnCase[] }
+  | { kind: 'class'; className: string; scenarios: ClassScenario[] };
 
 export interface CodingProblem {
   id: string;
   title: string;
-  prompt: string;
-  starter: string;
-  harness: string; // body of Main.main
+  prompt: string; // language-neutral wording
+  starter: string; // Java starter ('' if Java is not offered)
+  harness: string; // body of Main.main ('' if Java is not offered)
+  starters?: Partial<Record<Exclude<Language, 'java'>, string>>;
+  spec?: CaseSpec;
   pattern: string; // hint level 2: names the pattern
   strategy: string; // hint level 3: implementation strategy
   explanation: string; // hint level 4
+  difficulty?: 1 | 2 | 3;
+  generated?: GeneratedMeta;
 }
 
 const HELPERS = `
@@ -282,4 +306,156 @@ class Solution {
   },
 ];
 
+// ── Python / JavaScript versions of the seeded problems ──────────────
+const py = (sig: string, ret: string) => `class Solution:\n    def ${sig}:\n        # TODO\n        return ${ret}\n`;
+const js = (sig: string, ret: string) => `class Solution {\n  ${sig} {\n    // TODO\n    return ${ret};\n  }\n}\n`;
+const grid = (rows: string[]) => rows.map((r) => r.split(''));
+
+const MULTI: Record<string, { starters: NonNullable<CodingProblem['starters']>; spec: CaseSpec }> = {
+  'code-longest-substring': {
+    starters: { python: py('lengthOfLongestSubstring(self, s: str) -> int', '0'), javascript: js('lengthOfLongestSubstring(s)', '0') },
+    spec: {
+      kind: 'fn', method: 'lengthOfLongestSubstring',
+      cases: [['abcabcbb', 3], ['bbbbb', 1], ['pwwkew', 3], ['', 0], [' ', 1], ['abba', 2], ['dvdf', 3]].map(([a, e]) => ({ name: JSON.stringify(a), args: [a], expected: e })),
+    },
+  },
+  'code-merge-intervals': {
+    starters: { python: py('merge(self, intervals: list[list[int]]) -> list[list[int]]', '[]'), javascript: js('merge(intervals)', '[]') },
+    spec: {
+      kind: 'fn', method: 'merge',
+      cases: ([
+        [[[1, 3], [2, 6], [8, 10], [15, 18]], [[1, 6], [8, 10], [15, 18]]],
+        [[[1, 4], [4, 5]], [[1, 5]]],
+        [[[1, 4]], [[1, 4]]],
+        [[[5, 7], [1, 3]], [[1, 3], [5, 7]]],
+        [[[1, 10], [2, 3], [4, 5]], [[1, 10]]],
+        [[], []],
+      ] as [number[][], number[][]][]).map(([a, e]) => ({ name: JSON.stringify(a), args: [a], expected: e })),
+    },
+  },
+  'code-top-k': {
+    starters: { python: py('topKFrequent(self, nums: list[int], k: int) -> list[int]', '[]'), javascript: js('topKFrequent(nums, k)', '[]') },
+    spec: {
+      kind: 'fn', method: 'topKFrequent',
+      cases: [
+        { name: '[1,1,1,2,2,3] k=2', args: [[1, 1, 1, 2, 2, 3], 2], expected: [1, 2], compare: 'sorted' },
+        { name: '[1] k=1', args: [[1], 1], expected: [1], compare: 'sorted' },
+        { name: 'negatives', args: [[4, 4, -1, -1, -1, 2], 1], expected: [-1], compare: 'sorted' },
+        { name: '[5,6,5,6,5,7,7,7,7] k=2', args: [[5, 6, 5, 6, 5, 7, 7, 7, 7], 2], expected: [5, 7], compare: 'sorted' },
+        { name: 'k equals distinct', args: [[3, 1, 2, 1, 2, 3], 3], expected: [1, 2, 3], compare: 'sorted' },
+      ],
+    },
+  },
+  'code-islands': {
+    starters: { python: py('numIslands(self, grid: list[list[str]]) -> int', '0'), javascript: js('numIslands(grid)', '0') },
+    spec: {
+      kind: 'fn', method: 'numIslands',
+      cases: [
+        { name: 'one island', args: [grid(['11110', '11010', '11000', '00000'])], expected: 1 },
+        { name: 'three islands', args: [grid(['11000', '11000', '00100', '00011'])], expected: 3 },
+        { name: 'empty grid', args: [[]], expected: 0 },
+        { name: 'all water', args: [grid(['000', '000'])], expected: 0 },
+        { name: 'diagonal is separate', args: [grid(['10', '01'])], expected: 2 },
+      ],
+    },
+  },
+  'code-course-schedule': {
+    starters: { python: py('canFinish(self, numCourses: int, prerequisites: list[list[int]]) -> bool', 'False'), javascript: js('canFinish(numCourses, prerequisites)', 'false') },
+    spec: {
+      kind: 'fn', method: 'canFinish',
+      cases: [
+        { name: 'simple chain', args: [2, [[1, 0]]], expected: true },
+        { name: 'two-cycle', args: [2, [[1, 0], [0, 1]]], expected: false },
+        { name: 'no prerequisites', args: [3, []], expected: true },
+        { name: 'longer cycle', args: [4, [[1, 0], [2, 1], [3, 2], [1, 3]]], expected: false },
+        { name: 'diamond', args: [5, [[1, 0], [2, 0], [3, 1], [3, 2], [4, 3]]], expected: true },
+      ],
+    },
+  },
+  'code-lru': {
+    starters: {
+      python: 'class LRUCache:\n    def __init__(self, capacity: int):\n        # TODO\n        pass\n\n    def get(self, key: int) -> int:\n        # TODO\n        return -1\n\n    def put(self, key: int, value: int) -> None:\n        # TODO\n        pass\n',
+      javascript: 'class LRUCache {\n  constructor(capacity) {\n    // TODO\n  }\n\n  get(key) {\n    // TODO\n    return -1;\n  }\n\n  put(key, value) {\n    // TODO\n  }\n}\n',
+    },
+    spec: {
+      kind: 'class', className: 'LRUCache',
+      scenarios: [
+        {
+          name: 'basic sequence', ctor: [2],
+          calls: [
+            { method: 'put', args: [1, 1] }, { method: 'put', args: [2, 2] }, { method: 'get', args: [1], expected: 1 },
+            { method: 'put', args: [3, 3] }, { method: 'get', args: [2], expected: -1 }, { method: 'put', args: [4, 4] },
+            { method: 'get', args: [1], expected: -1 }, { method: 'get', args: [3], expected: 3 }, { method: 'get', args: [4], expected: 4 },
+          ],
+        },
+        {
+          name: 'update refreshes', ctor: [2],
+          calls: [
+            { method: 'put', args: [1, 1] }, { method: 'put', args: [2, 2] }, { method: 'put', args: [1, 10] }, { method: 'put', args: [3, 3] },
+            { method: 'get', args: [1], expected: 10 }, { method: 'get', args: [2], expected: -1 },
+          ],
+        },
+        { name: 'capacity 1', ctor: [1], calls: [{ method: 'put', args: [1, 1] }, { method: 'put', args: [2, 2] }, { method: 'get', args: [1], expected: -1 }, { method: 'get', args: [2], expected: 2 }] },
+      ],
+    },
+  },
+  'code-rate-limiter': {
+    starters: {
+      python: 'class RateLimiter:\n    def __init__(self, maxRequests: int, windowMillis: int):\n        # TODO\n        pass\n\n    def allow(self, clientId: str, nowMillis: int) -> bool:\n        # TODO\n        return True\n',
+      javascript: 'class RateLimiter {\n  constructor(maxRequests, windowMillis) {\n    // TODO\n  }\n\n  allow(clientId, nowMillis) {\n    // TODO\n    return true;\n  }\n}\n',
+    },
+    spec: {
+      kind: 'class', className: 'RateLimiter',
+      scenarios: [
+        {
+          name: 'window behaviour', ctor: [3, 1000],
+          calls: ([['a', 0, true], ['a', 100, true], ['a', 200, true], ['a', 300, false], ['b', 300, true], ['a', 1000, true], ['a', 1001, false], ['a', 1100, true]] as [string, number, boolean][]).map(
+            ([c, t, e]) => ({ method: 'allow', args: [c, t], expected: e }),
+          ),
+        },
+        { name: 'max 1', ctor: [1, 50], calls: ([[0, true], [49, false], [50, true]] as [number, boolean][]).map(([t, e]) => ({ method: 'allow', args: ['x', t], expected: e })) },
+      ],
+    },
+  },
+  'code-log-errors': {
+    starters: {
+      python: py('errorCountsByEndpoint(self, lines: list[str]) -> dict[str, int]', '{}'),
+      javascript: js('errorCountsByEndpoint(lines)', '{}').replace('class Solution {', '// Return a plain object (or a Map) of "METHOD path" -> count.\nclass Solution {'),
+    },
+    spec: {
+      kind: 'fn', method: 'errorCountsByEndpoint',
+      cases: [
+        {
+          name: 'counts 5xx',
+          args: [[
+            '2024-05-01T10:00:00Z GET /api/orders 503 120ms', '2024-05-01T10:00:01Z GET /api/orders 200 20ms', '2024-05-01T10:00:02Z POST /api/orders 500 300ms',
+            '2024-05-01T10:00:03Z GET /api/orders 502 90ms', 'garbage line', '2024-05-01T10:00:04Z GET /api/users abc 10ms', '2024-05-01T10:00:05Z GET /api/users 404 15ms', '',
+          ]],
+          expected: { 'GET /api/orders': 2, 'POST /api/orders': 1 },
+        },
+        { name: 'empty input', args: [[]], expected: {} },
+        { name: 'only malformed', args: [['a b', 'x y z 5xx 1ms']], expected: {} },
+      ],
+    },
+  },
+};
+for (const p of CODING) if (MULTI[p.id]) Object.assign(p, MULTI[p.id]);
+
 export const CODING_MAP: Record<string, CodingProblem> = Object.fromEntries(CODING.map((p) => [p.id, p]));
+
+/** Seeded problems plus AI-generated ones saved in the store. */
+export function getProblem(id: string): CodingProblem | undefined {
+  return CODING_MAP[id] || store.get<CodingProblem>('problems', id);
+}
+
+export function languagesFor(p: CodingProblem): Language[] {
+  const out: Language[] = [];
+  if (p.harness && p.starter) out.push('java');
+  if (p.spec && p.starters?.python) out.push('python');
+  if (p.spec && p.starters?.javascript) out.push('javascript');
+  return p.generated?.validated ? out.filter((l) => p.generated!.validated!.includes(l)) : out;
+}
+
+export function starterFor(p: CodingProblem, lang: Language): string {
+  return lang === 'java' ? p.starter : p.starters?.[lang] || '';
+}

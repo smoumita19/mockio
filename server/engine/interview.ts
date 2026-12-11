@@ -4,15 +4,19 @@ import path from 'node:path';
 import type {
   AiStatus, AudioMetrics, Feedback, HintKind, Loop, Mode, ProgressItem, Role, RoundType, Session, Settings, Story, Turn,
 } from '../../shared/types.js';
-import { ROLE_LABELS, ROUND_LABELS } from '../../shared/types.js';
+import type { Language } from '../../shared/types.js';
+import { LANGUAGE_LABELS, ROLE_LABELS, ROUND_LABELS } from '../../shared/types.js';
 import { store, uid } from '../store.js';
-import { getQuestion, rubricFor, selectPlan, briefFor, ROUND_MINUTES, MAX_FOLLOWUPS, STARTER_NOTES } from './bank.js';
-import { CODING_MAP } from '../content/coding.js';
+import { getQuestion, rubricFor, selectPlan, briefFor, skillIds, ROUND_COUNTS, ROUND_MINUTES, MAX_FOLLOWUPS, STARTER_NOTES } from './bank.js';
+import { getProblem, languagesFor, starterFor } from '../content/coding.js';
+import { profileFor } from '../content/profiles.js';
+import { generateQuestions, GENERATABLE } from './generate.js';
 import { SKILLS } from '../content/skills.js';
 import type { Question } from '../content/questions.js';
 import { callClaude, findClaudeBinary } from './claude.js';
 import {
   answersFor, demoCoachNote, demoFollowup, demoGrade, demoHint, evidenceText, helpSummary, matchPoint, pacingNotes, questionResults,
+  bestText, isClarifyingQuestion,
 } from './demo.js';
 import { applyFeedbackToProgress } from './progress.js';
 import { transcribe, pendingFor, whisperStatus } from '../whisper.js';
@@ -48,6 +52,10 @@ export function getSettings(): Settings {
     model: 'sonnet',
     background: STARTER_NOTES,
     speakQuestions: true,
+    profileId: 'general',
+    freshQuestions: false,
+    useWebSearch: true,
+    codeLanguage: 'java',
     ...(s || {}),
   };
 }
@@ -113,7 +121,7 @@ function context(s: Session, q?: Question, story?: Story): string {
     const qTurns = s.turns.filter((t) => t.questionId === q.id);
     lines.push('TRANSCRIPT FOR THIS QUESTION:\n' + qTurns.map((t) => `${t.who === 'candidate' ? 'CANDIDATE' : t.who.toUpperCase()}: ${t.text}`).join('\n'));
     if (q.round === 'coding' && s.artifacts.code) {
-      lines.push(`CANDIDATE CODE:\n${s.artifacts.code.slice(0, 5000)}`);
+      lines.push(`CANDIDATE CODE (${LANGUAGE_LABELS[s.artifacts.language || 'java']}):\n${s.artifacts.code.slice(0, 5000)}`);
       const r = s.artifacts.lastRun;
       lines.push(r ? `LAST TEST RUN: ${r.compiled ? `${r.passed}/${r.total} passed` : 'compile error'}` : 'TESTS NOT RUN YET');
     }
@@ -129,9 +137,12 @@ function context(s: Session, q?: Question, story?: Story): string {
 }
 
 function system(s: Session): string {
+  const p = profileFor(s.profileId);
   return [
     `You are a realistic, rigorous interviewer for a ${ROLE_LABELS[s.role]} role, running the ${ROUND_LABELS[s.round]} round.`,
     'Be direct and concise like a real interviewer: one question at a time, spoken style, no praise padding.',
+    p.interviewer,
+    s.company ? `The candidate is preparing for ${s.company}: probe the way ${s.company} interviewers are known to, but never claim to work there.` : '',
     'Ground everything in what the candidate actually said or wrote. Never invent facts about the candidate: do not assume metrics, responsibilities, team sizes or customer-facing experience they did not state.',
     'When they make an unsupported claim (a number, "improved", "scalable"), ask how they know. When they skip a trade-off, ask what they gave up.',
     'Respond with a single JSON object only, no other text.',
@@ -161,18 +172,68 @@ export interface StartOpts {
   targetSkill?: string;
   progressItemId?: string;
   isRetest?: boolean;
+  profileId?: string;
+  company?: string;
+  /** Generate new questions (web search / JD) instead of drawing from the bank. */
+  fresh?: boolean;
+  language?: Language;
 }
 
-export function startSession(o: StartOpts): Session {
+/** Pick the coding language for a problem: the requested one if offered, else the first available. */
+function initCode(s: Session, problemId: string, wanted?: Language) {
+  const p = getProblem(problemId);
+  if (!p) return;
+  const langs = languagesFor(p);
+  const lang = wanted && langs.includes(wanted) ? wanted : langs[0] || 'java';
+  s.artifacts.language = lang;
+  s.artifacts.code = starterFor(p, lang);
+  s.artifacts.codeByLang = { [lang]: s.artifacts.code };
+}
+
+export async function startSession(o: StartOpts): Promise<Session> {
+  const settings = getSettings();
   const item = o.progressItemId ? store.get<ProgressItem>('progress', o.progressItemId) : undefined;
-  const plan = selectPlan({
+  const exclude = item ? item.usedQuestionIds : [];
+  let plan = selectPlan({
     role: o.role,
     round: o.round,
     format: o.format,
     jd: o.jd,
     targetSkill: o.targetSkill,
-    exclude: item ? item.usedQuestionIds : undefined,
+    exclude,
+    profileId: o.profileId,
+    company: o.company,
   });
+  // Generate when asked to, or when a retest/drill has run out of unused questions for its skill.
+  const first = getQuestion(plan[0]);
+  const outOfQuestions = !!o.targetSkill && (!first || !skillIds(first).includes(o.targetSkill) || exclude.includes(first.id));
+  const ai = aiStatus().active === 'ai';
+  let freshNote = '';
+  let fresh = false;
+  if (ai && GENERATABLE.includes(o.round) && (o.fresh || outOfQuestions)) {
+    try {
+      const qs = await generateQuestions({
+        role: o.role,
+        round: o.round,
+        count: o.format === 'drill' ? 1 : ROUND_COUNTS[o.round],
+        model: settings.model,
+        web: settings.useWebSearch !== false,
+        jd: o.jd,
+        company: o.company,
+        profileId: o.profileId,
+        targetSkill: o.targetSkill,
+        background: settings.background,
+      });
+      plan = qs.map((q) => q.id);
+      fresh = true;
+      const g = qs[0].generated!;
+      freshNote = `Fresh question${qs.length > 1 ? 's' : ''} (${g.by === 'web' ? 'from a web search of recent interview reports' : g.by === 'jd' ? 'tailored to your job description' : 'AI-written'}): ${g.basis}`;
+    } catch (e: any) {
+      console.warn('[generate] falling back to the bank:', e.message);
+      freshNote = `Could not generate fresh questions (${e.message.slice(0, 160)}). Using the question bank instead.`;
+    }
+  } else if (o.fresh && !ai) freshNote = 'Fresh questions need the Claude CLI; demo mode uses the question bank.';
+  else if (o.fresh) freshNote = `${ROUND_LABELS[o.round]} questions come from the built-in briefs; using the bank.`;
   const s: Session = {
     id: uid('s'),
     role: o.role,
@@ -186,6 +247,9 @@ export function startSession(o: StartOpts): Session {
     targetSkill: o.targetSkill,
     progressItemId: o.progressItemId,
     isRetest: o.isRetest,
+    profileId: o.profileId && o.profileId !== 'general' ? o.profileId : undefined,
+    company: o.company?.trim() || undefined,
+    fresh: fresh || undefined,
     plan,
     qIndex: 0,
     followups: {},
@@ -202,12 +266,14 @@ export function startSession(o: StartOpts): Session {
     durationMin: o.format === 'drill' ? 15 : ROUND_MINUTES[o.round],
   };
   const q = getQuestion(plan[0])!;
-  if (q.problemId) s.artifacts.code = CODING_MAP[q.problemId].starter;
+  if (q.problemId) initCode(s, q.problemId, o.language || settings.codeLanguage);
   const intro =
     o.isRetest
       ? `Retest: ${SKILLS[o.targetSkill!]?.label}. This is a fresh question, mock rules — no hints. Take your time.`
       : `${ROUND_LABELS[o.round]} — ${o.format === 'drill' ? '15-minute drill' : `about ${s.durationMin} minutes`}, ${s.mode === 'mock' ? 'mock mode: feedback comes at the end' : 'coaching mode: ask for a hint any time'}.`;
-  s.turns.push(turn({ who: 'system', kind: 'info', text: intro }));
+  const style = [s.profileId ? profileFor(s.profileId).label + ' style' : '', s.company ? `targeting ${s.company}` : ''].filter(Boolean).join(', ');
+  s.turns.push(turn({ who: 'system', kind: 'info', text: intro + (style ? ` (${style}.)` : '') }));
+  if (freshNote) s.turns.push(turn({ who: 'system', kind: 'info', text: freshNote }));
   s.turns.push(turn({ who: 'interviewer', kind: 'question', text: questionText(q, true, s), questionId: q.id, persona: personaFor(q), source: 'demo' }));
   if (o.loopId) {
     const loop = store.get<Loop>('loops', o.loopId);
@@ -237,7 +303,7 @@ function advance(s: Session) {
     return;
   }
   const q = getQuestion(s.plan[s.qIndex])!;
-  if (q.problemId && !s.artifacts.code) s.artifacts.code = CODING_MAP[q.problemId].starter;
+  if (q.problemId && !s.artifacts.code) initCode(s, q.problemId, getSettings().codeLanguage);
   s.turns.push(turn({ who: 'interviewer', kind: 'question', text: questionText(q, !q.briefId || s.qIndex === 0, s), questionId: q.id, persona: personaFor(q), source: 'demo' }));
 }
 
@@ -294,7 +360,7 @@ export async function submitAnswer(
 
   // Mock mode: follow up or move on.
   const asked = s.followups[q.id] || 0;
-  const max = s.format === 'drill' ? MAX_FOLLOWUPS[q.round] + 1 : MAX_FOLLOWUPS[q.round];
+  const max = (s.format === 'drill' ? MAX_FOLLOWUPS[q.round] + 1 : MAX_FOLLOWUPS[q.round]) + profileFor(s.profileId).followupDelta;
   let next: { text: string; probe: string } | null = null;
   let source: 'ai' | 'demo' = 'demo';
   if (asked < max) {
@@ -303,7 +369,7 @@ export async function submitAnswer(
       async () => {
         const out = await callClaude(
           system(s),
-          `${context(s, q, story)}\n\nFollow-ups already asked on this question: ${asked} of max ${max}. Probes used: ${(s.probesAsked[q.id] || []).join(', ') || 'none'}.\n\nTASK: Decide whether to ask ONE follow-up on the current question or move on. Priorities: (1) an unsupported claim in their latest answer — quote it and ask how they know; (2) an unexplained trade-off; (3) an uncovered rubric point. ${q.round === 'coding' ? 'For coding, probe how they spotted the pattern from the constraints, why the approach is correct, which edge cases matter, and how they derived BOTH time and space complexity. ' : ''}${story ? 'They are using a saved story: probe it from an angle not yet covered (ownership, decision, trade-off, substantiated outcome, what they would change). ' : ''}${q.persona ? `Stay in character as ${q.persona}. ` : ''}If the answer already covers the rubric well, move on. JSON: {"action": "followup" | "next", "text": "<follow-up, spoken style, max 45 words>", "probe": "<rubric skill id, or 'claim' or 'tradeoff'>"}`,
+          `${context(s, q, story)}\n\nFollow-ups already asked on this question: ${asked} of max ${max}. Probes used: ${(s.probesAsked[q.id] || []).join(', ') || 'none'}.\n\nTASK: Decide whether to ask ONE follow-up on the current question or move on. Priorities: (1) an unsupported claim in their latest answer — quote it and ask how they know; (2) an unexplained trade-off; (3) an uncovered rubric point. ${q.round === 'coding' ? 'For coding, probe how they spotted the pattern from the constraints, why the approach is correct, which edge cases matter, and how they derived BOTH time and space complexity. ' : ''}${story ? 'They are using a saved story: probe it from an angle not yet covered (ownership, decision, trade-off, substantiated outcome, what they would change). ' : ''}${q.persona ? `Stay in character as ${q.persona}. ` : ''}When you quote or paraphrase the candidate, stay faithful to what they actually said (prefer quoting); never attribute a claim or design they did not state. If their latest message is a clarifying question, answer it briefly as an interviewer would (state reasonable assumptions) instead of probing. If the answer already covers the rubric well, move on. JSON: {"action": "followup" | "next", "text": "<follow-up, spoken style, max 45 words>", "probe": "<rubric skill id, or 'claim' or 'tradeoff'>"}`,
           getSettings().model,
         );
         return out.action === 'followup' && out.text ? { text: String(out.text), probe: String(out.probe || 'ai') } : null;
@@ -362,7 +428,7 @@ export async function requestHint(id: string): Promise<Session> {
   }
   const kinds: HintKind[] = ['nudge', 'pattern', 'strategy', 'explanation'];
   const kind = kinds[level - 1];
-  const problem = q.problemId ? CODING_MAP[q.problemId] : undefined;
+  const problem = q.problemId ? getProblem(q.problemId) : undefined;
   const instructions: Record<number, string> = {
     1: 'Give a small nudge (one or two sentences, ideally a guiding question). Do NOT name the algorithm or pattern and do NOT give the answer.',
     2: problem
@@ -408,7 +474,8 @@ const ROUND_CRITERIA: Record<RoundType, string> = {
 async function aiGrade(s: Session): Promise<Omit<Feedback, 'createdProgressIds' | 'retestOutcome'>> {
   const qs = s.plan.map((id) => getQuestion(id)!).filter((q) => answersFor(s, q.id).length || (q.round === 'coding' && s.artifacts.code));
   const line = (t: Turn) => {
-    const head = `${t.who.toUpperCase()}${t.hintKind ? ` [${t.hintKind}]` : ''}${t.viaVoice ? ' [spoken; browser speech-to-text, may contain misheard words]' : ''}`;
+    const clarifying = t.who === 'candidate' && isClarifyingQuestion(bestText(t));
+    const head = `${t.who.toUpperCase()}${t.hintKind ? ` [${t.hintKind}]` : ''}${clarifying ? ' [CLARIFYING QUESTION]' : ''}${t.viaVoice ? ' [spoken; browser speech-to-text, may contain misheard words]' : ''}`;
     const w = t.audio?.whisper;
     const verbatim = w?.status === 'done' && w.text ? `\n  VERBATIM (local Whisper, fillers kept): ${w.text}` : '';
     return `${head}: ${t.text}${verbatim}`;
@@ -422,7 +489,7 @@ async function aiGrade(s: Session): Promise<Omit<Feedback, 'createdProgressIds' 
   const extras: string[] = [];
   if (s.round === 'coding' && s.artifacts.code) {
     const r = s.artifacts.lastRun;
-    extras.push(`FINAL CODE:\n${s.artifacts.code.slice(0, 6000)}\nTEST RESULT: ${r ? (r.compiled ? `${r.passed}/${r.total} passed` : 'did not compile') : 'never run'}`);
+    extras.push(`FINAL CODE (${LANGUAGE_LABELS[s.artifacts.language || 'java']}):\n${s.artifacts.code.slice(0, 6000)}\nTEST RESULT: ${r ? (r.compiled ? `${r.passed}/${r.total} passed` : 'did not compile') : 'never run'}`);
   }
   if (s.round === 'system_design') extras.push(`DESIGN WORK:\n${JSON.stringify(s.artifacts.design || {}).slice(0, 4000)}\nSKETCH: ${JSON.stringify(s.artifacts.sketch || {}).slice(0, 1500)}`);
   if (s.round === 'customer' && s.artifacts.briefNotes) extras.push(`BRIEF NOTES:\n${s.artifacts.briefNotes.slice(0, 2000)}`);
@@ -433,6 +500,8 @@ async function aiGrade(s: Session): Promise<Omit<Feedback, 'createdProgressIds' 
     s.jd ? `JOB DESCRIPTION (excerpt): ${s.jd.slice(0, 2000)}` : '',
     `CANDIDATE BACKGROUND NOTES: ${getSettings().background}`,
     `CRITERIA FOR THIS ROUND: ${ROUND_CRITERIA[s.round]}`,
+    profileFor(s.profileId).bar ? `GRADING BAR (${profileFor(s.profileId).label}): ${profileFor(s.profileId).bar}` : '',
+    s.company ? `The candidate is preparing for ${s.company}; calibrate the hire signal to that company's known bar.` : '',
     s.targetSkill ? `This session targets the skill "${s.targetSkill}" (${SKILLS[s.targetSkill]?.label}). Be strict on those rubric points.` : '',
     `HELP RECEIVED: ${helpSummary(s)}`,
     answered < s.plan.length
@@ -449,6 +518,9 @@ async function aiGrade(s: Session): Promise<Omit<Feedback, 'createdProgressIds' 
           .join('\n')}`
       : '',
     s.reachedClosing ? `CANDIDATE'S QUESTIONS FOR THE INTERVIEWER: ${closing || '(none)'}` : 'The round ended before the "questions for the interviewer" stage; do not comment on it.',
+    `FAIRNESS RULES:
+- A short clarifying question before answering (marked [CLARIFYING QUESTION]) is good interview practice. Never call it a thin or weak answer, never advise against asking it, and count it as evidence of clarifying requirements.
+- The interviewer's follow-ups sometimes paraphrase the candidate imperfectly. Judge the candidate ONLY against their own words (prefer the VERBATIM transcript). If the candidate corrects a paraphrase and the correction matches what they actually said, the correction is accurate and must not be counted against them; you may still note if they then did not answer the substance of the follow-up.`,
     `TASK: Grade the round. Mark a rubric point met ONLY if the candidate's own words or work demonstrate it, and give a short exact quote as evidence (or "Not addressed"). Scores are 1-4 where 4 = strong hire at this level. Choose up to 2 improvements with the biggest impact; each must use one of the rubric skill ids above, quote the candidate, say concretely what was missing, and give a short retry or drill. Be direct and concise. Do not invent anything the candidate did not say.
 JSON:
 {"summary": "<2 sentences>", "signal": "Strong hire|Lean hire|Lean no hire|No hire",
@@ -456,7 +528,7 @@ JSON:
  "perQuestion": [{"questionId": "...", "points": [{"skill": "...", "met": true, "evidence": "..."}]}],
  "improvements": [{"skill": "...", "questionId": "...", "missing": "...", "quote": "...", "drill": "..."}],
  "interviewerQuestions": "<one sentence on the questions they asked at the end, or empty string if that stage was not reached>"${delivery.length ? `,
- "delivery": {"score": 1, "why": "<how they sounded: pace, fillers, pauses, structure of spoken answers>", "tips": ["<max 2 concrete speaking tips>"]}` : ''}}`,
+ "delivery": {"score": 1, "why": "<how they sounded: pace, fillers, pauses, structure of spoken answers>", "tips": ["<max 2 concrete speaking tips; never discourage clarifying questions>"]}` : ''}}`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -534,7 +606,7 @@ export async function endSession(id: string): Promise<Session> {
   s.feedback = feedback;
   s.status = 'completed';
   s.phase = 'done';
-  feedback.createdProgressIds = applyFeedbackToProgress(s);
+  feedback.createdProgressIds = applyFeedbackToProgress(s, getSettings());
   return finishLoop(s);
 }
 
@@ -573,7 +645,7 @@ export async function regradeSession(id: string): Promise<Session> {
     feedback.retestOutcome = { ...old.retestOutcome, passed: pts.length > 0 && pts.every((p) => p.met) && (s.round !== 'coding' || !!s.artifacts.lastRun?.ok) };
   }
   s.feedback = feedback;
-  feedback.createdProgressIds = applyFeedbackToProgress(s);
+  feedback.createdProgressIds = applyFeedbackToProgress(s, getSettings());
   return save(s);
 }
 

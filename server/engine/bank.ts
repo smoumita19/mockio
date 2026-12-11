@@ -1,8 +1,9 @@
 // Question selection, rubric resolution and JD analysis.
-import type { Role, RoundType, Session } from '../../shared/types.js';
+import type { Profile, Role, RoundType, Session } from '../../shared/types.js';
 import { QUESTIONS, QUESTION_MAP, BRIEFS, type Question } from '../content/questions.js';
 import { CODING_MAP } from '../content/coding.js';
 import { SKILLS } from '../content/skills.js';
+import { profileFor } from '../content/profiles.js';
 import { store } from '../store.js';
 
 // Fill coding question text from the problem definitions.
@@ -25,13 +26,20 @@ export interface RubricPoint {
 }
 
 export function getQuestion(id: string): Question | undefined {
-  return QUESTION_MAP[id];
+  return QUESTION_MAP[id] || store.get<Question>('questions', id);
 }
+
+/** Seeded bank plus AI-generated questions saved in the store. */
+export function allQuestions(): Question[] {
+  return [...QUESTIONS, ...store.all<Question>('questions').filter((q) => !q.retired)];
+}
+
+export const skillIds = (q: Question) => q.skills.map((r) => (typeof r === 'string' ? r : r[0]));
 
 export function rubricFor(q: Question): RubricPoint[] {
   return q.skills.map((ref) => {
     const [id, extra] = typeof ref === 'string' ? [ref, []] : ref;
-    const s = SKILLS[id];
+    const s = SKILLS[id] || SKILLS.tradeoffs;
     return {
       skill: id,
       label: s.label,
@@ -70,7 +78,7 @@ export function analyzeJd(jd?: string): JdProfile {
 }
 
 // ── Selection ──────────────────────────────────────────────────────────
-const ROUND_COUNTS: Record<RoundType, number> = {
+export const ROUND_COUNTS: Record<RoundType, number> = {
   recruiter: 3,
   coding: 1,
   technical: 3,
@@ -107,17 +115,39 @@ function recentQuestionIds(limit = 40): Set<string> {
   return ids;
 }
 
-function score(q: Question, jd: JdProfile, recent: Set<string>, targetSkill?: string): number {
+interface ScoreCtx {
+  jd: JdProfile;
+  recent: Set<string>;
+  targetSkill?: string;
+  profile: Profile;
+  company?: string;
+}
+
+function score(q: Question, c: ScoreCtx): number {
+  const { jd, recent, targetSkill, profile } = c;
   let sc = Math.random();
-  const skillIds = q.skills.map((r) => (typeof r === 'string' ? r : r[0]));
-  if (targetSkill && skillIds.includes(targetSkill)) sc += 20;
-  for (const sid of skillIds) if (jd.skills.includes(sid)) sc += 2;
+  const ids = skillIds(q);
+  if (targetSkill && ids.includes(targetSkill)) sc += 20;
+  for (const sid of ids) if (jd.skills.includes(sid)) sc += 2;
+  sc += Math.min(3, ids.filter((sid) => profile.boostSkills.includes(sid)).length * 1.2);
+  if (q.tags?.some((t) => profile.boostTags.includes(t))) sc += 1;
+  if (profile.difficultyBias > 0) sc += q.difficulty === 3 ? 1.5 : q.difficulty === 1 ? -1 : 0;
+  if (profile.difficultyBias < 0) sc += q.difficulty === 1 ? 1 : q.difficulty === 3 ? -1 : 0;
+  // Generated questions for the company being targeted are the most relevant.
+  const gen = q.generated;
+  if (gen && c.company && gen.company && gen.company.toLowerCase() === c.company.toLowerCase()) sc += 4;
+  else if (gen && gen.profileId && gen.profileId === profile.id) sc += 1;
   if (q.tags?.some((t) => jd.words.includes(t))) sc += 3;
   if (q.tags?.some((t) => ['ai', 'llm', 'rag', 'genai', 'openai', 'agent'].includes(t)) && !jd.ai) sc -= 1.5;
   if (jd.senior && q.difficulty === 3) sc += 1.5;
   if (!jd.senior && jd.words.length && q.difficulty === 3) sc -= 0.5;
   if (recent.has(q.id)) sc -= 6;
   return sc;
+}
+
+function rank(pool: Question[], ctx: ScoreCtx): Question[] {
+  const scored = pool.map((q) => [q, score(q, ctx)] as const);
+  return scored.sort((a, b) => b[1] - a[1]).map(([q]) => q);
 }
 
 export function selectPlan(opts: {
@@ -127,10 +157,12 @@ export function selectPlan(opts: {
   jd?: string;
   targetSkill?: string;
   exclude?: string[];
+  profileId?: string;
+  company?: string;
 }): string[] {
-  const jd = analyzeJd(opts.jd);
-  const recent = recentQuestionIds();
+  const ctx: ScoreCtx = { jd: analyzeJd(opts.jd), recent: recentQuestionIds(), targetSkill: opts.targetSkill, profile: profileFor(opts.profileId), company: opts.company };
   const exclude = new Set(opts.exclude || []);
+  const QUESTIONS = allQuestions();
   let pool = QUESTIONS.filter((q) => q.round === opts.round && q.roles.includes(opts.role) && !exclude.has(q.id));
   if (opts.targetSkill) {
     const withSkill = pool.filter((q) => q.skills.some((r) => (typeof r === 'string' ? r : r[0]) === opts.targetSkill));
@@ -140,7 +172,7 @@ export function selectPlan(opts: {
 
   if (opts.round === 'customer') {
     // Pick one brief and run its stages in order; a drill runs two stages.
-    const ranked = [...pool].sort((a, b) => score(b, jd, recent, opts.targetSkill) - score(a, jd, recent, opts.targetSkill));
+    const ranked = rank(pool, ctx);
     const briefId = ranked[0].briefId!;
     const stages = QUESTIONS.filter((q) => q.briefId === briefId && !exclude.has(q.id));
     if (opts.format === 'round') return stages.map((q) => q.id);
@@ -150,7 +182,7 @@ export function selectPlan(opts: {
   }
 
   const n = opts.format === 'drill' ? 1 : ROUND_COUNTS[opts.round];
-  const ranked = [...pool].sort((a, b) => score(b, jd, recent, opts.targetSkill) - score(a, jd, recent, opts.targetSkill));
+  const ranked = rank(pool, ctx);
   // Prefer covering different primary skills within a round.
   const chosen: Question[] = [];
   const seenPrimary = new Set<string>();

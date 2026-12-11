@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { api, go, type SessionView } from '../api';
 import type { Loop, ProgressItem, ScoreDim } from '../../shared/types';
-import { ROLE_LABELS, ROUND_LABELS } from '../../shared/types';
+import { LANGUAGE_LABELS, ROLE_LABELS, ROUND_LABELS } from '../../shared/types';
 import { RunOutput } from './Room';
 import { DESIGN_SECTIONS } from '../components/DesignPad';
 
@@ -220,7 +220,7 @@ export default function Review({ id }: { id: string }) {
           <h2>Your work</h2>
           {s.artifacts.code && (
             <>
-              <div className="section-title">Code</div>
+              <div className="section-title">Code{s.artifacts.language ? ` (${LANGUAGE_LABELS[s.artifacts.language]})` : ""}</div>
               <pre>{s.artifacts.code}</pre>
               {s.artifacts.lastRun ? <RunOutput r={s.artifacts.lastRun} /> : <small className="muted">Tests were not run.</small>}
             </>

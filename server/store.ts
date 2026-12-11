@@ -6,13 +6,13 @@ import path from 'node:path';
 const DATA_DIR = process.env.DATA_DIR || path.resolve(process.cwd(), 'data');
 const FILE = path.join(DATA_DIR, 'db.json');
 
-type Collections = 'sessions' | 'loops' | 'progress' | 'stories' | 'settings';
+type Collections = 'sessions' | 'loops' | 'progress' | 'stories' | 'settings' | 'questions' | 'problems';
 type DB = Record<Collections, Record<string, any>>;
 
 let db: DB = load();
 
 function empty(): DB {
-  return { sessions: {}, loops: {}, progress: {}, stories: {}, settings: {} };
+  return { sessions: {}, loops: {}, progress: {}, stories: {}, settings: {}, questions: {}, problems: {} };
 }
 
 function load(): DB {
