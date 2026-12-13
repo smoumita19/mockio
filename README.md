@@ -4,7 +4,7 @@ A personal, voice-first mock interview simulator for Senior Java Backend, SDE II
 
 ## Setup
 
-Requirements: Node 20+, a JDK (for running code in coding rounds), and Chrome or Edge (for voice input).
+Requirements: Node 22.13+ (the PDF reader needs it), a JDK (for running code in coding rounds), and Chrome or Edge (for voice input).
 
 ```bash
 npm install
@@ -102,6 +102,23 @@ Every weakness on **My Progress** has a review schedule. Each independent pass m
 
 **My Progress → Trends** charts your scores per session, pace, filler words and thinking time, and how often each rubric skill was met earlier versus recently.
 
+### Notes from your PDFs, with chat, Excel and PDF downloads
+
+Open **Notes**, create a folder (for example "AI Infusion") and add PDFs to it. Mockio reads each one and writes interview notes: every term gets a definition, an example, a likely question and a full-sentence answer, with links to its pages in the PDF. You can search, edit and delete terms.
+
+**Ask** (the second tab in a folder) is a chat about that folder. Answers link to the PDF pages they used and say when something is not in your PDFs and comes from the model's general knowledge. It understands follow-up questions, and can quiz you and grade your answers. The conversation is saved until you clear it, and you can download it as a PDF.
+
+**Download PDF** saves the folder's notes as a document to read or print.
+
+**Download Excel** creates one file for the folder. The first tab, "All terms", has everything with duplicates merged; after it comes one tab per PDF. The file is made from your saved notes, so your edits are included and downloading never calls the AI.
+
+**Rewrite notes** on a PDF writes its notes again. Terms you edited are kept.
+
+- **Scans:** pages without readable text go through text recognition on your computer (English only). Pages that were hard to read are listed so you can check them. Handwriting usually does not work.
+- **Privacy:** the PDF stays on your computer, but its text is sent to your AI provider, both for notes and for chat answers. For confidential files, choose a local provider such as Ollama or LM Studio.
+- **Long PDFs** are written section by section, and each section is at least one AI call. You can pause at any time. If a rate limit stops the work, press **Resume** later; finished sections are kept.
+- **Accuracy:** examples the AI added are marked "AI-added". Answers that still look too short or incomplete after one rewrite are marked "check this" in the app and shaded amber in Excel.
+
 ### Voice and delivery feedback (free, offline)
 
 When you speak an answer, the app records it in the browser and measures pace, thinking time, long pauses, pitch variation and whether your volume trails off. The feedback page shows a "How you sounded" section with a replay of each answer.
@@ -116,7 +133,7 @@ Whisper is used only for the verbatim text and filler words. Timing comes from t
 
 ### Data
 
-Everything is saved in `data/db.json`: sessions, loops, progress, stories and settings. Use **Settings → Export JSON** to back it up. The app listens only on 127.0.0.1.
+Everything is saved in `data/db.json`: sessions, loops, progress, stories, notes and settings. Use **Settings → Export JSON** to back it up. Uploaded PDFs are in `data/notes/` and recordings in `data/audio/`; the JSON backup does not include those files. The app listens only on 127.0.0.1.
 
 ## Verification
 
@@ -136,8 +153,11 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit together
 - `server/content/profiles.ts`: interview styles
 - `server/engine/generate.ts`: web-searched / JD-tailored question generation, coding-problem validation, loop-from-JD
 - `server/engine/trends.ts`: per-session scores, delivery metrics and skill hit rates over time
+- `server/engine/notes.ts`, `server/pdf.ts`: PDF notes and text recognition
+- `server/engine/notesChat.ts`: chat about a notes folder
+- `server/excel.ts`, `server/notesPdf.ts`: Excel and PDF downloads
 - `server/codeRunner.ts`: runs Java, Python and JavaScript solutions against the tests (local toolchains, timeouts)
-- `web/`: React UI (Practice, Interview room, Review, My Progress, Story bank, Settings)
+- `web/`: React UI (Practice, Interview room, Review, My Progress, Notes, Story bank, Settings)
 
 ## License
 

@@ -6,6 +6,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { createCanvas, PDFDocument } from '@napi-rs/canvas';
+import { readPdf } from '../server/pdf.js';
 
 const PORT = 5299;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -65,6 +68,187 @@ async function completeRound(sid: string, answerFor: (v: any) => string, maxStep
     v = await call('POST', `/api/sessions/${sid}/answer`, { text: v.session.phase === 'closing' ? 'How do you measure success in the first 90 days for this team?' : answerFor(v) });
   }
   return call('POST', `/api/sessions/${sid}/end`);
+}
+
+/** A PDF with one page per entry; `scan` pages are pictures of text, with no text layer. */
+function makePdf(pages: { lines: string[]; scan?: boolean }[]): Buffer {
+  const doc = new PDFDocument();
+  for (const p of pages) {
+    const ctx = doc.beginPage(612, 792);
+    const draw = (c: any, k: number) => {
+      c.fillStyle = '#111';
+      c.font = `${14 * k}px Helvetica, Arial, sans-serif`;
+      p.lines.forEach((l, i) => c.fillText(l, 50 * k, (70 + i * 24) * k));
+    };
+    if (p.scan) {
+      const img = createCanvas(612 * 3, 792 * 3);
+      const c = img.getContext('2d');
+      c.fillStyle = '#fff';
+      c.fillRect(0, 0, img.width, img.height);
+      draw(c, 3);
+      (ctx as any).drawImage(img, 0, 0, 612, 792);
+    } else draw(ctx, 1);
+    doc.endPage();
+  }
+  return doc.close();
+}
+
+/** Files inside an .xlsx (zip) by name. */
+function unzip(b: Buffer): Record<string, string> {
+  const out: Record<string, string> = {};
+  let at = b.readUInt32LE(b.lastIndexOf(Buffer.from('PK\x05\x06')) + 16);
+  while (b.readUInt32LE(at) === 0x02014b50) {
+    const [size, nameLen, extra, comment, local] = [b.readUInt32LE(at + 20), b.readUInt16LE(at + 28), b.readUInt16LE(at + 30), b.readUInt16LE(at + 32), b.readUInt32LE(at + 42)];
+    const start = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28);
+    const raw = b.subarray(start, start + size);
+    out[b.toString('utf8', at + 46, at + 46 + nameLen)] = (b.readUInt16LE(at + 10) ? zlib.inflateRawSync(raw) : raw).toString('utf8');
+    at += 46 + nameLen + extra + comment;
+  }
+  return out;
+}
+
+async function notesChecks() {
+  const http = await import('node:http');
+  const long = (name: string) => `I would choose ${name} when the requirements call for it, because it solves the main problem directly and keeps the design simple to reason about. The main trade-off is extra operational work, so I would start small and measure the effect. If the cost outweighed the benefit, I would move to a simpler alternative instead.`;
+  const term = (name: string, page: number, extra = {}) => ({
+    topic: 'Architecture', term: name, definition: `${name} is a technique that engineers use to solve a common design problem.`, example: 'For instance, an online shop could use it to handle busy sale days.', exampleSource: 'pdf',
+    question: `When would you choose ${name} over the alternatives?`, answer: long(name), pages: [page], ...extra,
+  });
+  const prompts: string[] = [];
+  let fail = false;
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      if (fail) {
+        res.statusCode = 401;
+        return res.end('{"error":{"message":"bad key"}}');
+      }
+      const prompt = JSON.parse(body).messages[1].content as string;
+      prompts.push(prompt);
+      const reply = (o: unknown) => res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(o) }, finish_reason: 'stop' }] }));
+      if (/search keywords/.test(JSON.parse(body).messages[0].content)) return reply({ keywords: ['zookeeper', 'leader election'] });
+      if (/MATERIAL \(/.test(prompt)) {
+        const id = prompt.match(/\[(P\d+)\] [^\n]*\n[^\[]*ZooKeeper/)?.[1];
+        return /outside/.test(prompt.split('QUESTION: ').pop()!)
+          ? reply({ answer: 'This is not in your notes.', sources: ['P9999'], basis: 'notes' })
+          : reply({ answer: 'ZooKeeper elects a **leader** [P1].\n\n```java\nint a = 1; // {x}\n```\n- one\n- two', sources: [id, id, 'P9999'], basis: 'notes' });
+      }
+      if (/Find questions that a candidate/.test(prompt)) return reply({ rewrite: [{ n: 1, question: 'What limits how far a vector database can scale?', answer: long('sharding') }, { n: 0, question: 'Too short?', answer: 'No.' }] });
+      const study = prompt.split('STUDY TEXT:')[1];
+      const terms = /did not meet the rules/.test(prompt)
+        ? [{ n: 0, ...term('Vector database', 1) }]
+        : /quorum/i.test(study)
+          ? [term('RAG', 1), term('=Quorum', 99)]
+          : [term('Retrieval-Augmented Generation (RAG)', 1), term('Vector database', 1, { answer: 'fast lookup' }), term('Circuit breaker', 2)];
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ terms }) }, finish_reason: 'stop' }] }));
+    });
+  });
+  await new Promise<void>((r) => fake.listen(5298, '127.0.0.1', () => r()));
+
+  const upload = (folder: string, name: string, data: Buffer) =>
+    fetch(`${BASE}/api/notes/folders/${folder}/pdfs?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: new Uint8Array(data) });
+  const settle = async (folder: string) => {
+    for (let i = 0; i < 240; i++) {
+      const v = await call('GET', `/api/notes/folders/${folder}`);
+      if (v.docs.every((d: any) => !['queued', 'reading', 'writing'].includes(d.status))) return v;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    throw new Error('notes did not finish');
+  };
+
+  const f = await call('POST', '/api/notes/folders', { name: 'AI Infusion' });
+  const dup = await fetch(`${BASE}/api/notes/folders`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"name":"ai infusion"}' });
+  ok(dup.status === 400, 'a second folder with the same name is rejected');
+  ok((await upload(f.id, 'fake.pdf', Buffer.from('hello'))).status === 400, 'a file that is not a PDF is rejected');
+
+  const mixed = makePdf([
+    { lines: ['Retrieval augmented generation gives a language model relevant documents as context.', 'A vector database stores embeddings so that similar passages can be found quickly.', 'Teams often combine both so that answers can cite a source and stay up to date.'] },
+    { scan: true, lines: ['The circuit breaker pattern stops calls to a failing service.', 'After a timeout it lets one request through to test recovery.'] },
+  ]);
+  await upload(f.id, '../AI [basics]: part 1.pdf', mixed);
+  let v = await settle(f.id);
+  let d = v.docs[0];
+  ok(d.status === 'needs_ai' && d.pageCount === 2, 'demo mode saves the text and waits for an AI provider');
+  ok(d.ocrPages.join() === '2' && !d.unclearPages.length, 'only the scanned page goes through text recognition');
+  ok(!/[/\\]/.test(d.fileName), `file name is safe (${d.fileName})`);
+  ok((await upload(f.id, 'again.pdf', mixed)).status === 400, 'the same PDF cannot be added twice');
+
+  fail = true;
+  await call('PUT', '/api/settings', { provider: 'openai', openaiBaseUrl: 'http://127.0.0.1:5298/v1', providerModels: { openai: 'fake-small' }, forceDemo: false });
+  await call('POST', `/api/notes/pdfs/${d.id}/resume`);
+  d = (await settle(f.id)).docs[0];
+  ok(d.status === 'paused' && /API key rejected/.test(d.message), 'an AI error pauses the PDF with the reason');
+  fail = false;
+  await call('POST', `/api/notes/pdfs/${d.id}/resume`);
+  d = (await settle(f.id)).docs[0];
+  ok(d.status === 'ready' && d.terms.length === 3, 'resuming finishes the notes');
+  ok(/circuit breaker pattern stops calls/i.test(prompts[0]) && /\[\[Page 2\]\]/.test(prompts[0]), 'recognised text reaches the AI with its page number');
+  const fixed = d.terms.find((t: any) => t.term === 'Vector database');
+  ok(prompts.length === 2 && fixed.answer.length > 200 && !fixed.needsReview, 'a too-short answer is sent back once and rewritten in full sentences');
+
+  await upload(f.id, 'Distributed systems.pdf', makePdf([{ scan: true, lines: ['A quorum is the minimum number of nodes that must agree.', 'Retrieval augmented generation is covered here as well.'] }]));
+  v = await settle(f.id);
+  const q = v.docs[1].terms.find((t: any) => t.term === '=Quorum');
+  ok(q.pages.join() === '1', 'page numbers the AI made up are dropped');
+  await call('PUT', `/api/notes/pdfs/${v.docs[1].id}/terms/${q.id}`, { answer: 'My own edited answer & more.' });
+
+  const x = await fetch(`${BASE}/api/notes/folders/${f.id}/xlsx`);
+  ok(/AI Infusion\.xlsx/.test(x.headers.get('content-disposition') || ''), 'the folder downloads as AI Infusion.xlsx');
+  const z = unzip(Buffer.from(await x.arrayBuffer()));
+  const tabs = [...z['xl/workbook.xml'].matchAll(/<sheet [^>]*name="([^"]*)"/g)].map((m) => m[1]);
+  ok(tabs.join('|') === 'All terms|AI basics part 1|Distributed systems', `one tab for everything, then one per PDF: ${tabs.join(', ')}`);
+  const sheets = Object.keys(z).filter((k) => /worksheets\/sheet\d+\.xml$/.test(k)).sort().map((k) => (z[k].match(/<row /g) || []).length);
+  ok(sheets.join() === '5,4,3', `RAG from both PDFs is one row in "All terms" (rows incl. header: ${sheets.join(', ')})`);
+  const all = Object.values(z).join('');
+  ok(all.includes('My own edited answer &amp; more.') && !/<f>/.test(all), 'edits are exported and text starting with "=" is not a formula');
+
+  // A folder too large to send whole: the chat must find the right page.
+  const filler = (n: number) => Array.from({ length: 28 }, (_, i) => `Filler line ${n}-${i}: caches keep frequently read values close to the application for speed.`);
+  const big = makePdf(Array.from({ length: 14 }, (_, n) => ({ lines: n === 9 ? ['ZooKeeper coordinates leader election between the brokers of a cluster.', ...filler(n).slice(0, 12)] : filler(n) })));
+  await upload(f.id, 'A long guide to building reliable distributed caches.pdf', big);
+  v = await settle(f.id);
+  const bigDoc = v.docs[2];
+  ok(bigDoc.sectionCount > 1 && bigDoc.terms.some((t: any) => /limits how far/.test(t.question)), 'questions that overlap between sections are rewritten');
+  ok(!bigDoc.terms.some((t: any) => t.question === 'Too short?'), 'a rewrite below the quality bar is ignored');
+  const ask = (text: string) => call('POST', `/api/notes/folders/${f.id}/chat`, { text });
+  let chat = await ask('How is the leader chosen?');
+  const a = chat.messages[1];
+  const sent = prompts.at(-1)!;
+  ok(sent.length < 25000 && sent.includes('ZooKeeper'), `a large folder is searched, and the right passage is sent (${sent.length} characters)`);
+  ok(a.sources.length === 1 && a.sources[0].page === 10 && a.sources[0].docId === bigDoc.id, 'the answer links to page 10; invented sources are dropped');
+  ok(a.text.includes('```java') && !a.text.includes('[P1]'), 'answers may contain code; internal passage ids are removed');
+  chat = await ask('Something outside the notes?');
+  ok(chat.messages.length === 4 && chat.messages[3].basis === 'general' && /How is the leader chosen/.test(prompts.at(-1)!), 'an answer without a real source is labelled general knowledge; earlier turns are sent');
+  const pdfText = async (url: string) => {
+    const r = await fetch(BASE + url);
+    const pages = await readPdf(Buffer.from(await r.arrayBuffer()));
+    return { name: r.headers.get('content-disposition') || '', text: pages.map((p) => p.text).join('\n').replace(/\s+/g, ' ') };
+  };
+  const np = await pdfText(`/api/notes/folders/${f.id}/pdf`);
+  ok(/AI Infusion\.pdf/.test(np.name) && np.text.includes('My own edited answer & more.') && np.text.includes('Circuit breaker'), 'the notes download as a searchable PDF');
+  const cp = await pdfText(`/api/notes/folders/${f.id}/chat/pdf`);
+  ok(cp.text.includes('How is the leader chosen?') && cp.text.includes('int a = 1; // {x}'), 'the chat downloads as a PDF, code included');
+  fail = true;
+  const broke = await fetch(`${BASE}/api/notes/folders/${f.id}/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"text":"hi"}' });
+  fail = false;
+  ok(broke.status === 400 && (await call('GET', `/api/notes/folders/${f.id}/chat`)).messages.length === 4, 'a failed answer reports the error and leaves the chat unchanged');
+  await call('POST', `/api/notes/pdfs/${v.docs[1].id}/rewrite`);
+  v = await settle(f.id);
+  ok(v.docs[1].terms.filter((t: any) => t.term === '=Quorum').length === 1 && v.docs[1].terms.find((t: any) => t.term === '=Quorum').answer === 'My own edited answer & more.', 'rewriting notes keeps edited terms');
+  const z2 = unzip(Buffer.from(await (await fetch(`${BASE}/api/notes/folders/${f.id}/xlsx`)).arrayBuffer()));
+  ok(z2['xl/workbook.xml'].includes('name="A long guide to building"'), 'long tab names are cut between words');
+
+  await stopServer();
+  await startServer();
+  ok((await call('GET', `/api/notes/folders/${f.id}`)).docs[0].terms.length === 3, 'notes survive a restart');
+  ok((await call('GET', `/api/notes/folders/${f.id}/chat`)).messages.length === 4, 'the chat survives a restart');
+  const dir = path.join(DATA, 'notes');
+  ok(fs.readdirSync(dir).length === 3, 'PDFs are stored in data/notes');
+  await call('DELETE', `/api/notes/folders/${f.id}`);
+  ok(!fs.readdirSync(dir).length && !(await call('GET', '/api/notes/folders')).length, 'deleting the folder removes its PDFs and notes');
+  fake.close();
+  await call('PUT', '/api/settings', { provider: 'claude-cli', forceDemo: true });
 }
 
 async function main() {
@@ -389,9 +573,13 @@ async function main() {
   ok(fakeCalls >= 4, `${fakeCalls} calls reached the provider`);
   await call('PUT', '/api/settings', { provider: 'claude-cli', forceDemo: true });
 
-  // 18. Optional: one real Claude-backed drill.
+  // 18. Notes: PDFs in folders, OCR, AI-written terms and one Excel file per folder.
+  console.log('\n18. PDF notes and the Excel file (local fake AI, no cost)');
+  await notesChecks();
+
+  // 19. Optional: one real Claude-backed drill.
   if (process.env.E2E_AI) {
-    console.log('\n18. Claude-backed drill (uses your Claude plan)');
+    console.log('\n19. Claude-backed drill (uses your Claude plan)');
     await call('PUT', '/api/settings', { forceDemo: false });
     const a = await call('POST', '/api/sessions', { role: 'fde', round: 'technical', format: 'drill', mode: 'mock' });
     ok(!a.session.demo, 'session is AI-backed');
@@ -402,7 +590,7 @@ async function main() {
     const aEnd = await completeRound(a.session.id, () => 'I would validate the token issuer, audience and expiry, and map app roles to RBAC permissions.', 6);
     ok(aEnd.session.feedback.source === 'ai', `graded by Claude: ${aEnd.session.feedback.signal} — ${aEnd.session.feedback.summary}`);
 
-    console.log('\n19. Fresh questions from a web search (uses your Claude plan)');
+    console.log('\n20. Fresh questions from a web search (uses your Claude plan)');
     const f = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock', fresh: true, company: 'Stripe' });
     const g = f.current?.generated;
     ok(f.session.fresh && g && f.session.plan[0].startsWith('g'), `generated: "${f.current?.prompt.slice(0, 100)}" — ${g?.basis} (${g?.urls.length} source(s))`);
@@ -411,7 +599,7 @@ async function main() {
     await call('DELETE', `/api/sessions/${f.session.id}`);
 
     if (process.env.E2E_AI_CODING) {
-      console.log('\n20. Generated coding problem validated against a reference solution');
+      console.log('\n21. Generated coding problem validated against a reference solution');
       const r = await call('POST', '/api/questions/generate', { role: 'sde2', round: 'coding', count: 1, web: false });
       const q = (await call('GET', '/api/questions/generated')).find((x: any) => x.id === r.ids[0]);
       ok(q?.generated?.validated?.length > 0, `"${q?.prompt.slice(0, 80)}" — tested in ${q?.generated?.validated?.join(', ')}`);

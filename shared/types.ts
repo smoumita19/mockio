@@ -456,3 +456,82 @@ export interface AiStatus {
   /** Whether this provider can search the web when writing fresh questions. */
   webSearch: boolean;
 }
+
+// ── Study notes (from uploaded PDFs) ───────────────────────────────────
+export interface NoteFolder {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** One term or concept taken from a PDF, written so it can be said aloud in an interview. */
+export interface NoteTerm {
+  id: string;
+  topic: string;
+  term: string;
+  definition: string;
+  example: string;
+  /** 'ai' when the PDF had no example and the model added one. */
+  exampleSource: 'pdf' | 'ai';
+  question: string;
+  answer: string;
+  /** PDF pages (1-based) the term comes from. */
+  pages: number[];
+  /** Still below the quality bar after one rewrite; the reader should check it. */
+  needsReview?: boolean;
+  edited?: boolean;
+}
+
+/**
+ * queued → reading → (needs_ai | writing) → ready.
+ * 'paused' can be resumed; 'error' means the PDF itself could not be read.
+ */
+export type NoteDocStatus = 'queued' | 'reading' | 'writing' | 'ready' | 'needs_ai' | 'paused' | 'error';
+
+/** A place in the notes that an answer is based on. */
+export interface NoteSource {
+  docId: string;
+  fileName: string;
+  page?: number;
+  /** Set when the source is a written note rather than the PDF text. */
+  term?: string;
+}
+
+export interface NoteChatMessage {
+  id: string;
+  who: 'user' | 'ai';
+  text: string;
+  ts: number;
+  sources?: NoteSource[];
+  /** Where the answer came from: the folder, general knowledge, both, or neither (small talk). */
+  basis?: 'notes' | 'mixed' | 'general' | 'none';
+}
+
+/** One conversation per notes folder (same id as the folder). */
+export interface NoteChat {
+  id: string;
+  messages: NoteChatMessage[];
+}
+
+export interface NoteDoc {
+  id: string;
+  folderId: string;
+  fileName: string;
+  sha256: string;
+  status: NoteDocStatus;
+  /** Why it is paused, waiting or failed. */
+  message?: string;
+  pageCount: number;
+  pagesRead: number;
+  /** Pages whose text came from OCR. */
+  ocrPages: number[];
+  /** Pages where little or no text could be recognised. */
+  unclearPages: number[];
+  /** Sections of the text sent to the AI, and which are finished. */
+  sectionCount: number;
+  sectionsDone: number[];
+  terms: NoteTerm[];
+  createdAt: number;
+  updatedAt: number;
+}

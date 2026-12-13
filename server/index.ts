@@ -21,8 +21,15 @@ import { GENERATABLE, generateQuestions, deleteGenerated, suggestLoop, demoLoopS
 import { trends } from './engine/trends.js';
 import type { Question } from './content/questions.js';
 import { seedStories } from './content/stories.js';
+import {
+  addPdf, deleteDoc, deleteFolder, deleteTerm, docsIn, editTerm, getDoc, getFolder, listFolders, pauseDoc, pdfPath, recoverInterrupted, resumeDoc, rewriteDoc, saveFolder,
+} from './engine/notes.js';
+import { askNotes, clearChat, getChat } from './engine/notesChat.js';
+import { folderWorkbook } from './excel.js';
+import { chatPdf, folderPdf } from './notesPdf.js';
 
 const app = express();
+app.use('/api/import', express.json({ limit: '100mb' })); // backups include all notes
 app.use(express.json({ limit: '5mb' }));
 
 const wrap = (fn: (req: express.Request, res: express.Response) => any) => async (req: express.Request, res: express.Response) => {
@@ -35,6 +42,7 @@ const wrap = (fn: (req: express.Request, res: express.Response) => any) => async
 };
 
 seedStories();
+recoverInterrupted();
 
 // ── Meta ───────────────────────────────────────────────────────────────
 app.get('/api/status', wrap(async () => ({ ai: aiStatus(), whisper: whisperStatus(true), settings: publicSettings(), dataFile: store.file, runtimes: await runtimes() })));
@@ -338,6 +346,58 @@ app.delete('/api/stories/:id', wrap((req) => {
   return { ok: true };
 }));
 
+// ── Study notes ────────────────────────────────────────────────────────
+const fileSafe = (name: string) => name.replace(/[\\/:*?"<>|]/g, '-');
+app.get('/api/notes/folders', wrap(() => listFolders()));
+app.post('/api/notes/folders', wrap((req) => saveFolder(req.body?.name)));
+app.get('/api/notes/folders/:id', wrap((req) => ({ folder: getFolder(req.params.id as string), docs: docsIn(req.params.id as string) })));
+app.put('/api/notes/folders/:id', wrap((req) => saveFolder(req.body?.name, req.params.id as string)));
+app.delete('/api/notes/folders/:id', wrap((req) => {
+  deleteFolder(req.params.id as string);
+  return { ok: true };
+}));
+app.get('/api/notes/folders/:id/xlsx', wrap(async (req, res) => {
+  const f = getFolder(req.params.id as string);
+  const file = await folderWorkbook(docsIn(f.id));
+  res.attachment(fileSafe(f.name) + '.xlsx');
+  res.send(file);
+}));
+app.get('/api/notes/folders/:id/pdf', wrap((req, res) => {
+  const f = getFolder(req.params.id as string);
+  const file = folderPdf(f.name, docsIn(f.id));
+  res.attachment(fileSafe(f.name) + '.pdf');
+  res.send(file);
+}));
+app.get('/api/notes/folders/:id/chat', wrap((req) => getChat(req.params.id as string)));
+app.post('/api/notes/folders/:id/chat', wrap((req) => askNotes(req.params.id as string, req.body?.text)));
+app.delete('/api/notes/folders/:id/chat', wrap((req) => clearChat(req.params.id as string)));
+app.get('/api/notes/folders/:id/chat/pdf', wrap((req, res) => {
+  const f = getFolder(req.params.id as string);
+  const file = chatPdf(f.name, getChat(f.id).messages);
+  res.attachment(fileSafe(f.name) + ' - chat.pdf');
+  res.send(file);
+}));
+app.post('/api/notes/folders/:id/pdfs', express.raw({ type: 'application/pdf', limit: '100mb' }), wrap((req) =>
+  addPdf(req.params.id as string, String(req.query.name || ''), req.body as Buffer)));
+app.get('/api/notes/pdfs/:id/file', wrap((req, res) => {
+  const d = getDoc(req.params.id as string);
+  if (!fs.existsSync(pdfPath(d.id))) throw new Error('The PDF file is missing');
+  res.type('application/pdf');
+  res.send(fs.readFileSync(pdfPath(d.id)));
+}));
+app.post('/api/notes/pdfs/:id/resume', wrap((req) => resumeDoc(req.params.id as string)));
+app.post('/api/notes/pdfs/:id/rewrite', wrap((req) => rewriteDoc(req.params.id as string)));
+app.post('/api/notes/pdfs/:id/pause', wrap((req) => pauseDoc(req.params.id as string)));
+app.delete('/api/notes/pdfs/:id', wrap((req) => {
+  deleteDoc(req.params.id as string);
+  return { ok: true };
+}));
+app.put('/api/notes/pdfs/:id/terms/:termId', wrap((req) => editTerm(req.params.id as string, req.params.termId as string, req.body)));
+app.delete('/api/notes/pdfs/:id/terms/:termId', wrap((req) => {
+  deleteTerm(req.params.id as string, req.params.termId as string);
+  return { ok: true };
+}));
+
 // ── Backup ─────────────────────────────────────────────────────────────
 app.get('/api/export', (_req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="mockio-backup-${new Date().toISOString().slice(0, 10)}.json"`);
@@ -351,6 +411,7 @@ app.post('/api/import', wrap((req) => {
   if (!d || typeof d !== 'object' || !('sessions' in d)) throw new Error('Not a Mockio backup file');
   const keys = getSettings().apiKeys; // keep this machine's keys across an import
   store.importAll(d);
+  recoverInterrupted();
   if (keys) store.put('settings', 'main', { ...getSettings(), apiKeys: keys });
   return { ok: true };
 }));

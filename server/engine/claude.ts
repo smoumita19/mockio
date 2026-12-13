@@ -83,6 +83,10 @@ export async function callClaude(system: string, prompt: string, model: string, 
 }
 
 export function extractJson(text: string): any {
+  // The reply itself may contain ``` blocks (code in an answer), so try the outermost braces first.
+  try {
+    return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+  } catch {}
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
   const body = fenced ? fenced[1] : text;
   const start = body.indexOf('{');

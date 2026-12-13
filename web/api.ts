@@ -1,5 +1,5 @@
 import type {
-  AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, WhisperResult, WhisperStatus,
+  AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, WhisperResult, WhisperStatus,
 } from '../shared/types';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -103,6 +103,8 @@ export interface PracticeNext {
   reason: string;
 }
 
+export type NoteFolderSummary = NoteFolder & { docs: number; terms: number; busy: boolean };
+
 export const api = {
   status: () => req<{ ai: AiStatus; whisper: WhisperStatus; settings: Settings; dataFile: string; runtimes: Record<Language, boolean> }>('GET', '/api/status'),
   profiles: () => req<Profile[]>('GET', '/api/profiles'),
@@ -161,6 +163,27 @@ export const api = {
   createStory: (b: Partial<Story>) => req<Story>('POST', '/api/stories', b),
   updateStory: (id: string, b: Partial<Story>) => req<Story>('PUT', `/api/stories/${id}`, b),
   deleteStory: (id: string) => req('DELETE', `/api/stories/${id}`),
+
+  noteFolders: () => req<NoteFolderSummary[]>('GET', '/api/notes/folders'),
+  createNoteFolder: (name: string) => req<NoteFolder>('POST', '/api/notes/folders', { name }),
+  renameNoteFolder: (id: string, name: string) => req<NoteFolder>('PUT', `/api/notes/folders/${id}`, { name }),
+  deleteNoteFolder: (id: string) => req('DELETE', `/api/notes/folders/${id}`),
+  noteFolder: (id: string) => req<{ folder: NoteFolder; docs: NoteDoc[] }>('GET', `/api/notes/folders/${id}`),
+  uploadPdf: async (folderId: string, file: File) => {
+    const r = await fetch(`/api/notes/folders/${folderId}/pdfs?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: file });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `Upload failed (${r.status})`);
+    return j as NoteDoc;
+  },
+  resumePdf: (id: string) => req<NoteDoc>('POST', `/api/notes/pdfs/${id}/resume`),
+  rewritePdf: (id: string) => req<NoteDoc>('POST', `/api/notes/pdfs/${id}/rewrite`),
+  noteChat: (folderId: string) => req<NoteChat>('GET', `/api/notes/folders/${folderId}/chat`),
+  askNotes: (folderId: string, text: string) => req<NoteChat>('POST', `/api/notes/folders/${folderId}/chat`, { text }),
+  clearNoteChat: (folderId: string) => req<NoteChat>('DELETE', `/api/notes/folders/${folderId}/chat`),
+  pausePdf: (id: string) => req<NoteDoc>('POST', `/api/notes/pdfs/${id}/pause`),
+  deletePdf: (id: string) => req('DELETE', `/api/notes/pdfs/${id}`),
+  updateTerm: (docId: string, t: NoteTerm) => req<NoteTerm>('PUT', `/api/notes/pdfs/${docId}/terms/${t.id}`, t),
+  deleteTerm: (docId: string, termId: string) => req('DELETE', `/api/notes/pdfs/${docId}/terms/${termId}`),
   importData: (d: unknown) => req('POST', '/api/import', d),
 };
 

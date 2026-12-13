@@ -15,6 +15,8 @@ This document explains how those pieces fit together and where to make changes. 
 | Browser audio recording | Measuring pace, pauses, pitch and volume for delivery feedback |
 | whisper.cpp (local) | Accurate verbatim transcripts and filler-word counts from recordings |
 | JDK, Python 3 and Node | Running coding answers against the tests |
+| pdf.js (`pdfjs-dist`), `@napi-rs/canvas`, tesseract.js | Reading PDF text, rendering scanned pages and recognising their text, all locally; the canvas library also writes the PDF downloads |
+| write-excel-file | The Excel file for a notes folder |
 | CodeMirror | The code editor |
 | JSON file (`data/db.json`) | Storing all data; there is no database server |
 | Hand-written SVG | The trend charts |
@@ -81,6 +83,12 @@ Everything except the optional web search stays on the machine. The server liste
 | `server/engine/progress.ts` | Progress items, spaced-repetition scheduling, the review queue and "Practice next". |
 | `server/engine/delivery.ts` | Spoken-delivery scoring from recording metrics and Whisper output. |
 | `server/engine/trends.ts` | Per-session scores, delivery metrics and per-skill hit rates over time. |
+| `server/engine/notes.ts` | Notes folders, the PDF queue, AI note writing, quality checks, term matching. |
+| `server/pdf.ts` | Text per page from a PDF, with OCR for scanned pages. |
+| `server/engine/notesChat.ts` | Chat about a folder: picks passages, asks the model, checks its sources. |
+| `server/notesPdf.ts` | Notes and chat as PDF downloads. |
+| `shared/markdown.ts` | Parses the Markdown subset used in chat answers, for the page and the PDF. |
+| `server/excel.ts` | Builds the folder workbook and merges duplicate terms. |
 | `server/codeRunner.ts` | Runs Java, Python and JavaScript solutions against a problem's tests. |
 | `server/whisper.ts` | Finds the local whisper.cpp build and transcribes recordings. |
 | `server/content/` | Seeded data: `questions.ts` (bank and customer briefs), `skills.ts` (rubric taxonomy), `coding.ts` (problems and tests), `profiles.ts` (interview styles), `stories.ts` (starter stories). |
@@ -184,6 +192,10 @@ Every AI call in the interview flow is wrapped in `withFallback`. If the session
 | Grade round | `aiGrade` | 240 s | `demoGrade` |
 | Generate questions (web) | `generate.ts` | 300 s (coding 360 s) | session uses the bank |
 | Generate questions (no web) | `generate.ts` | 150 s (coding 240 s) | session uses the bank |
+| Write notes for a section, and rewrite weak ones | `notes.ts` | 300 s, 240 s | the PDF is paused and can be resumed |
+| Separate overlapping questions | `notes.ts` | 240 s | the notes are kept as they are |
+| Keywords for a large folder | `notesChat.ts` | 45 s | the words of the question |
+| Chat answer | `notesChat.ts` | 180 s | none: the error is shown and the question is kept |
 | Suggest loop from JD | `suggestLoop` | 90 s | `demoLoopSuggestion` |
 
 ### Fresh question generation
@@ -206,6 +218,43 @@ flowchart TD
 ```
 
 Generated questions use the same `Question` shape as the seeded bank, so rubric grading, progress tracking and retests work on them unchanged. Removing one in Settings only marks it `retired`, so old sessions that used it still render.
+
+## PDF notes
+
+```mermaid
+flowchart LR
+  U["Upload"] --> F[("data/notes/ID/<br/>source.pdf")]
+  F --> R["pdf.ts: text per page,<br/>OCR for scanned pages"]
+  R --> P[("pages.json")]
+  P --> S["Split into sections<br/>of about 12,000 characters"]
+  S --> A["AI writes terms"]
+  A --> Q{"Full sentences,<br/>long enough?"}
+  Q -->|no, once| A
+  Q -->|yes, or still weak and marked| D[("notes collection")]
+  D --> O["After the last section:<br/>replace overlapping questions"]
+  O --> D
+  D --> X["excel.ts, notesPdf.ts:<br/>Excel and PDF downloads"]
+```
+
+PDFs are processed one at a time. Each finished section is saved straight away, so a pause, provider error or restart never repeats finished work; after a restart the user resumes it, so the AI is not used without them knowing. Demo mode stores the text and waits for a provider.
+
+The text of a PDF is untrusted: it is passed to the model as data, with no tools available. Page numbers outside the section are dropped. Terms are matched by name and abbreviation ("RAG" and "Retrieval-Augmented Generation (RAG)") within a PDF and on the "All terms" tab.
+
+### Chat about a folder
+
+```mermaid
+flowchart LR
+  Q["Question"] --> B{"Does the whole folder<br/>fit in the prompt?"}
+  B -->|yes| M["All PDF text<br/>and notes"]
+  B -->|no| K["AI names keywords,<br/>using the conversation"]
+  K --> R["Rank passages (BM25),<br/>take the best that fit"]
+  M --> A["AI answers and names<br/>its passages and basis"]
+  R --> A
+  A --> V["Drop unknown sources,<br/>label general knowledge"]
+  V --> C[("notechats")]
+```
+
+The limit is 60,000 characters of material, or 16,000 for OpenAI-compatible services because of their free-tier limits. Search is by words rather than embeddings, so it works with every provider and needs no extra model or index; the keyword step covers synonyms and follow-ups such as "why is that?". An answer that names no real passage is never shown as coming from the PDFs. The last 12 messages are sent with each question.
 
 ## Code runner
 
@@ -251,6 +300,8 @@ The browser measures timing and pitch itself, because Whisper's word timings wer
 | `stories` | The candidate's story bank and where each story was used | Story routes, `interview.ts` |
 | `settings` | Model, demo mode, background notes, target JD and date, default style, company, language and fresh-question options | Settings route |
 | `questions` | AI-generated questions with their source metadata | `generate.ts` |
+| `notefolders`, `notes` | Notes folders, and one record per PDF with its status and terms | `notes.ts` |
+| `notechats` | One conversation per notes folder, with sources | `notesChat.ts` |
 | `problems` | AI-generated coding problems with their test spec and validated languages | `generate.ts` |
 
 Every other module goes through the store's `get`, `put`, `all` and `remove` functions. Moving to SQLite or Postgres would mean replacing `store.ts`, plus a one-time import of `db.json`.
