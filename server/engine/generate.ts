@@ -2,13 +2,14 @@
 // being asked recently (for a company, a JD or just the role), then writes
 // questions in the bank's own format so rubric grading, progress tracking and
 // retests work unchanged. Generated questions are saved and reused.
-import type { GeneratedMeta, Language, Role, RoundType } from '../../shared/types.js';
-import { ROLE_LABELS, ROUND_LABELS } from '../../shared/types.js';
+import type { CustomRole, GeneratedMeta, Language, Role, RoundType } from '../../shared/types.js';
+import { ROLE_ROUNDS, ROUND_LABELS } from '../../shared/types.js';
 import { store, uid } from '../store.js';
 import { SKILLS } from '../content/skills.js';
 import { QUESTIONS, type Question, type SkillRef } from '../content/questions.js';
 import { PROFILES, profileFor } from '../content/profiles.js';
 import type { CaseSpec, CodingProblem } from '../content/coding.js';
+import { bankRole, fitsRole, roleLabel, roleNote, type RoleRef } from './roles.js';
 import { runProblem } from '../codeRunner.js';
 import { callModel as callClaude } from './llm.js';
 import { allQuestions, analyzeJd, defaultLoop, skillIds } from './bank.js';
@@ -17,6 +18,7 @@ export const GENERATABLE: RoundType[] = ['recruiter', 'coding', 'technical', 'sy
 
 export interface GenerateOpts {
   role: Role;
+  customRole?: CustomRole;
   round: RoundType;
   count: number;
   model: string;
@@ -31,9 +33,11 @@ export interface GenerateOpts {
 const CROSS = ['tradeoffs', 'evidence', 'ownership', 'clarify', 'reflection'];
 
 /** Skills a question in this round may be graded on: those the seeded bank already uses for it, plus cross-cutting ones. */
-export function allowedSkills(round: RoundType): string[] {
-  const used = QUESTIONS.filter((q) => q.round === round).flatMap(skillIds);
-  return [...new Set([...used, ...CROSS])].filter((id) => SKILLS[id]);
+export function allowedSkills(round: RoundType, r: RoleRef): string[] {
+  // A custom role can be any job, so it may use every role's skills plus a general one.
+  const custom = r.role === 'custom';
+  const used = QUESTIONS.filter((q) => q.round === round && (custom || fitsRole(q, r))).flatMap(skillIds);
+  return [...new Set([...(custom && ['technical', 'system_design', 'project'].includes(round) ? ['role-knowledge'] : []), ...used, ...CROSS])].filter((id) => SKILLS[id]);
 }
 
 const str = (v: unknown, max = 2000) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -46,11 +50,12 @@ const urls = (v: unknown) =>
 function context(o: GenerateOpts): string {
   const p = profileFor(o.profileId);
   const avoid = allQuestions()
-    .filter((q) => q.round === o.round && q.roles.includes(o.role))
+    .filter((q) => q.round === o.round && fitsRole(q, o))
     .map((q) => `- ${q.prompt.slice(0, 140)}`)
     .slice(-40);
   return [
-    `ROLE: ${ROLE_LABELS[o.role]}`,
+    `ROLE: ${roleLabel(o)}`,
+    roleNote(o),
     `ROUND: ${ROUND_LABELS[o.round]}`,
     o.company ? `TARGET COMPANY: ${o.company}` : '',
     p.id !== 'general' ? `INTERVIEW STYLE: ${p.label}: ${p.interviewer}` : '',
@@ -65,13 +70,14 @@ function context(o: GenerateOpts): string {
 
 function research(o: GenerateOpts): string {
   if (!o.web) return o.jd ? 'Base the questions on the job description: its stack, responsibilities and seniority.' : 'Use your knowledge of what is commonly asked in this round today.';
-  const who = o.company ? `${o.company} ${ROLE_LABELS[o.role]}` : `${ROLE_LABELS[o.role]} roles${o.jd ? ' like the job description' : ''}`;
+  const who = o.company ? `${o.company} ${roleLabel(o)}` : `${roleLabel(o)} roles${o.jd ? ' like the job description' : ''}`;
   return `RESEARCH FIRST: use WebSearch (at most 4 searches, WebFetch at most 2 pages) to find questions candidates report being asked in the last 12-18 months in ${ROUND_LABELS[o.round]} interviews for ${who}. Good sources: Glassdoor and Blind interview reviews, LeetCode Discuss interview experiences, Reddit (r/cscareerquestions, r/ExperiencedDevs), engineering blogs and interview-prep write-ups. Prefer questions reported by several candidates. Paraphrase; do not copy long text. If the search finds little, fall back to what is typical for this round and say so in "basis".`;
 }
 
 function meta(o: GenerateOpts, basis: string, sourceUrls: string[]): GeneratedMeta {
   return {
     at: Date.now(),
+    roleTitle: o.role === 'custom' ? o.customRole?.title : undefined,
     by: o.web ? 'web' : o.jd ? 'jd' : 'ai',
     company: o.company?.trim() || undefined,
     profileId: o.profileId && o.profileId !== 'general' ? o.profileId : undefined,
@@ -82,7 +88,7 @@ function meta(o: GenerateOpts, basis: string, sourceUrls: string[]): GeneratedMe
 
 // ── Spoken-round questions ─────────────────────────────────────────────
 async function generateSpoken(o: GenerateOpts): Promise<Question[]> {
-  const allowed = allowedSkills(o.round);
+  const allowed = allowedSkills(o.round, o);
   const prompt = `${context(o)}
 
 ${research(o)}
@@ -94,7 +100,7 @@ ${allowed.map((id) => `${id} = ${SKILLS[id].label}`).join('\n')}
 For each skill add 3-6 short evidence keywords a strong answer would contain.
 
 JSON:
-{"questions": [{"prompt": "...", "skills": [{"id": "...", "keywords": ["..."]}], "difficulty": 1|2|3, "nudge": "<one-sentence first hint, no answer>", "outline": "<what a strong answer covers, 40-90 words>", "tags": ["<lowercase stack/topic words>"], "basis": "<where this comes from, e.g. 'Reported by several candidates on Glassdoor, 2026' or 'From the JD: event-driven Kafka pipelines'>", "sourceUrls": ["<urls you actually read, or empty>"]}]}`;
+{"questions": [{"prompt": "...", "skills": [{"id": "...", "keywords": ["..."]}], "difficulty": 1|2|3, "nudge": "<one-sentence first hint, no answer>", "outline": "<what a strong answer covers, 40-90 words>", "tags": ["<lowercase stack/topic words>"], "basis": "<where this comes from, e.g. 'Reported by several candidates on Glassdoor, 2026' or 'From the JD: event-driven Kafka pipelines'; name the JD only if a job description is given above>", "sourceUrls": ["<urls you actually read, or empty>"]}]}`;
   const r = await callClaude(
     'You write realistic, current interview questions for a mock-interview app. Ground them in what interviewers actually ask. Respond with a single JSON object only.',
     prompt,
@@ -165,7 +171,7 @@ async function generateCoding(o: GenerateOpts): Promise<Question> {
 
 ${research(o)}
 
-TASK: Write ONE coding interview problem (LeetCode-style difficulty ${profileFor(o.profileId).difficultyBias > 0 ? 'medium-hard' : 'medium'}) that this company/role really asks or closely resembles what candidates report. The candidate solves it in Java, Python or JavaScript, so define it language-neutrally: one method on class Solution ("fn"), or a class with methods ("class", e.g. a cache or limiter). Inputs/outputs must be JSON values (numbers, strings, booleans, arrays, objects). Give 6-10 test cases including edge cases; use "compare": "sorted" when any order is accepted.
+TASK: Write ONE coding interview problem (LeetCode-style difficulty ${bankRole(o) === 'fresher' ? 'easy' : profileFor(o.profileId).difficultyBias > 0 ? 'medium-hard' : 'medium'}) that this company/role really asks or closely resembles what candidates report. The candidate solves it in Java, Python or JavaScript, so define it language-neutrally: one method on class Solution ("fn"), or a class with methods ("class", e.g. a cache or limiter). Inputs/outputs must be JSON values (numbers, strings, booleans, arrays, objects). Give 6-10 test cases including edge cases; use "compare": "sorted" when any order is accepted.
 
 You must also give a correct reference solution in each language (it is run against your tests to validate them; a problem whose reference fails is discarded) and starter code with the same signatures and a TODO body.
 Java harness: write the BODY of a static main() that uses these helpers: check(String name, Object expected, Object actual) compares String.valueOf(expected) with String.valueOf(actual); run(String name, Runnable r) catches exceptions; sorted(int[] a) returns Arrays.toString of a sorted copy. For arrays use Arrays.toString / Arrays.deepToString, for maps wrap in new TreeMap<>(…). java.util.* is imported. Example: Solution s = new Solution(); run("case 1", () -> check("case 1", 3, s.lengthOf("abc")));
@@ -265,16 +271,10 @@ export interface LoopSuggestion {
   source: 'ai' | 'demo';
 }
 
-const ROUNDS_FOR: Record<Role, RoundType[]> = {
-  backend: ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'],
-  sde2: ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'],
-  fde: ['recruiter', 'coding', 'technical', 'customer', 'system_design', 'project', 'behavioral'],
-};
-
-export function demoLoopSuggestion(role: Role, jd: string): LoopSuggestion {
+export function demoLoopSuggestion(r: RoleRef, jd: string): LoopSuggestion {
   const p = analyzeJd(jd);
-  const rounds = defaultLoop(role);
-  const profileId = /payment|bank|fintech|ledger|compliance/i.test(jd) ? 'enterprise' : /startup|seed|series [ab]|founding/i.test(jd) ? 'startup' : role === 'fde' ? 'customer' : 'general';
+  const rounds = defaultLoop(r);
+  const profileId = /payment|bank|fintech|ledger|compliance/i.test(jd) ? 'enterprise' : /startup|seed|series [ab]|founding/i.test(jd) ? 'startup' : r.role === 'fde' ? 'customer' : 'general';
   return {
     rounds,
     focusSkills: p.skills.slice(0, 6),
@@ -285,11 +285,12 @@ export function demoLoopSuggestion(role: Role, jd: string): LoopSuggestion {
   };
 }
 
-export async function suggestLoop(role: Role, jd: string, model: string): Promise<LoopSuggestion> {
-  const allowed = ROUNDS_FOR[role];
+export async function suggestLoop(ref: RoleRef, jd: string, model: string): Promise<LoopSuggestion> {
+  const allowed = ROLE_ROUNDS[ref.role];
   const r = await callClaude(
     'You plan realistic interview loops from job descriptions. Respond with a single JSON object only.',
-    `ROLE FAMILY: ${ROLE_LABELS[role]}
+    `ROLE FAMILY: ${roleLabel(ref)}
+${roleNote(ref)}
 JOB DESCRIPTION:
 ${jd.slice(0, 5000)}
 
@@ -300,7 +301,7 @@ JSON: {"rounds": ["..."], "focusSkills": ["..."], "profileId": "...", "company":
   );
   const rounds = (Array.isArray(r.rounds) ? r.rounds : []).filter((x: any) => allowed.includes(x)).slice(0, 8) as RoundType[];
   return {
-    rounds: rounds.length >= 2 ? rounds : defaultLoop(role),
+    rounds: rounds.length >= 2 ? rounds : defaultLoop(ref),
     focusSkills: (Array.isArray(r.focusSkills) ? r.focusSkills : []).filter((x: any) => SKILLS[x]).slice(0, 6),
     profileId: PROFILES.some((p) => p.id === r.profileId) ? r.profileId : 'general',
     company: str(r.company, 80),

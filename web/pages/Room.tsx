@@ -3,8 +3,9 @@ import { api, go, type SessionView } from '../api';
 import { useApp } from '../main';
 import { useRecognition, speak, stopSpeaking, synthesisSupported } from '../speech';
 import { AnswerRecorder, recordingSupported } from '../recorder';
+import CodeText from '../components/CodeText';
 import type { Artifacts, GeneratedMeta, Language, RunResult, Story, Turn } from '../../shared/types';
-import { LANGUAGE_LABELS, ROLE_LABELS, ROUND_LABELS } from '../../shared/types';
+import { LANGUAGE_LABELS, roleLabel, ROUND_LABELS } from '../../shared/types';
 import CodeEditor from '../components/CodeEditor';
 import { DesignSections, SketchPad } from '../components/DesignPad';
 
@@ -248,7 +249,7 @@ export default function Room({ id }: { id: string }) {
     <>
       <div className="roombar">
         <strong>{ROUND_LABELS[s.round]}</strong>
-        <span className="muted">{ROLE_LABELS[s.role]}</span>
+        <span className="muted">{roleLabel(s)}</span>
         <span className={`badge ${s.mode === 'mock' ? 'accent' : 'info'}`}>{s.mode === 'mock' ? 'Mock' : 'Coaching'}</span>
         {s.isRetest && <span className="badge warn">Fresh retest — no hints</span>}
         {s.retryOf && <span className="badge info">Retry of an earlier answer</span>}
@@ -441,7 +442,7 @@ function Message({ t, onReplay }: { t: Turn; onReplay: () => void }) {
           )}
         </div>
       )}
-      <div className="text" style={{ whiteSpace: 'pre-wrap' }}>{t.text}</div>
+      <div className="text" style={{ whiteSpace: 'pre-wrap' }}><CodeText text={t.text} /></div>
     </div>
   );
 }

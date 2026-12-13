@@ -1,11 +1,13 @@
 // Progress items: created from feedback improvements, updated by drills and
 // retests. Self-assessed status is only changed by the user; verified
 // attempts are recorded separately.
-import type { ProgressItem, Role, RoundType, Session, Settings } from '../../shared/types.js';
+import type { CustomRole, ProgressItem, Role, RoundType, Session, Settings } from '../../shared/types.js';
+import { ROLE_ROUNDS } from '../../shared/types.js';
 import { store, uid } from '../store.js';
 import { SKILLS } from '../content/skills.js';
 import { getQuestion, analyzeJd, allQuestions } from './bank.js';
 import { answersFor } from './demo.js';
+import { fitsRole, type RoleRef } from './roles.js';
 
 // ── Spaced repetition (Leitner boxes) ──────────────────────────────────
 // Box 0 = struggling (review tomorrow). Each independent pass moves the skill
@@ -109,7 +111,7 @@ export function applyFeedbackToProgress(s: Session, settings?: Settings): string
   for (const imp of fb.improvements) {
     const open = store
       .all<ProgressItem>('progress')
-      .find((p) => p.role === s.role && p.skill === imp.skill && p.status !== 'passed');
+      .find((p) => p.role === s.role && p.customRole?.title === s.customRole?.title && p.skill === imp.skill && p.status !== 'passed');
     if (open) {
       if (open.id === s.progressItemId) continue;
       open.latestAttempt = fullAnswer(s, imp.questionId) || imp.quote;
@@ -134,6 +136,7 @@ export function applyFeedbackToProgress(s: Session, settings?: Settings): string
     const item: ProgressItem = {
       id: uid('p'),
       role: s.role,
+      customRole: s.customRole,
       round: s.round,
       skill: imp.skill,
       skillLabel: imp.skillLabel,
@@ -160,11 +163,11 @@ export function applyFeedbackToProgress(s: Session, settings?: Settings): string
 }
 
 /** Which round to drill a skill in, for a role. */
-export function roundForSkill(role: Role, skill: string, preferred?: RoundType, exclude: string[] = []): RoundType {
+export function roundForSkill(role: RoleRef, skill: string, preferred?: RoundType, exclude: string[] = []): RoundType {
   const QUESTIONS = allQuestions();
   const has = (r: RoundType) =>
     QUESTIONS.some(
-      (q) => q.round === r && q.roles.includes(role) && !exclude.includes(q.id) && q.skills.some((x) => (typeof x === 'string' ? x : x[0]) === skill),
+      (q) => q.round === r && fitsRole(q, role) && !exclude.includes(q.id) && q.skills.some((x) => (typeof x === 'string' ? x : x[0]) === skill),
     );
   if (preferred && has(preferred)) return preferred;
   const order: RoundType[] = ['technical', 'coding', 'system_design', 'project', 'behavioral', 'customer', 'recruiter'];
@@ -174,7 +177,7 @@ export function roundForSkill(role: Role, skill: string, preferred?: RoundType, 
 export function hasFreshQuestion(item: ProgressItem): boolean {
   return allQuestions().some(
     (q) =>
-      q.roles.includes(item.role) &&
+      fitsRole(q, item) &&
       !item.usedQuestionIds.includes(q.id) &&
       q.skills.some((x) => (typeof x === 'string' ? x : x[0]) === item.skill),
   );
@@ -206,6 +209,7 @@ export interface PracticeNext {
   item?: ProgressItem;
   action: 'drill' | 'retest' | 'explore';
   role: Role;
+  customRole?: CustomRole;
   round: RoundType;
   skill?: string;
   reason: string;
@@ -249,15 +253,18 @@ export function practiceNext(settings: Settings): PracticeNext {
       item: it,
       action: retest ? 'retest' : 'drill',
       role: it.role,
-      round: roundForSkill(it.role, it.skill, it.round, it.usedQuestionIds),
+      customRole: it.customRole,
+      round: roundForSkill(it, it.skill, it.round, it.usedQuestionIds),
       skill: it.skill,
       reason: `${it.skillLabel} (${it.status.replace(/_/g, ' ')})${best.why.length ? ' — ' + best.why.join('; ') : ''}.`,
     };
   }
   // No weaknesses yet: explore the least-practised round for the target role.
-  const role = settings.role || 'backend';
+  const custom = settings.role === 'custom' ? settings.customRole : undefined;
+  const role = settings.role === 'custom' && !custom ? 'backend' : settings.role || 'backend';
   const sessions = store.all<Session>('sessions').filter((s) => s.role === role);
-  const rounds: RoundType[] = role === 'fde' ? ['customer', 'technical', 'coding', 'system_design', 'behavioral', 'project', 'recruiter'] : ['coding', 'technical', 'system_design', 'behavioral', 'project', 'recruiter'];
+  const order: RoundType[] = role === 'fde' ? ['customer', 'technical', 'coding', 'system_design', 'behavioral', 'project', 'recruiter'] : ['coding', 'technical', 'system_design', 'behavioral', 'project', 'recruiter'];
+  const rounds = order.filter((r) => ROLE_ROUNDS[role].includes(r) && !(custom?.level === 'fresher' && r === 'system_design'));
   const round = rounds.sort((a, b) => sessions.filter((s) => s.round === a).length - sessions.filter((s) => s.round === b).length)[0];
-  return { action: 'explore', role, round, reason: 'No weaknesses recorded yet — a 15-minute drill on your least-practised round will find some.' };
+  return { action: 'explore', role, customRole: custom, round, reason: 'No weaknesses recorded yet — a 15-minute drill on your least-practised round will find some.' };
 }

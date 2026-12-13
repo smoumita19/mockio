@@ -1,10 +1,11 @@
 // Question selection, rubric resolution and JD analysis.
-import type { Profile, Role, RoundType, Session } from '../../shared/types.js';
+import type { CustomRole, Profile, Role, RoundType, Session } from '../../shared/types.js';
 import { QUESTIONS, QUESTION_MAP, BRIEFS, type Question } from '../content/questions.js';
 import { CODING_MAP } from '../content/coding.js';
 import { SKILLS } from '../content/skills.js';
 import { profileFor } from '../content/profiles.js';
 import { store } from '../store.js';
+import { bankRole, fitsRole, type RoleRef } from './roles.js';
 
 // Fill coding question text from the problem definitions.
 for (const q of QUESTIONS) {
@@ -121,6 +122,7 @@ interface ScoreCtx {
   targetSkill?: string;
   profile: Profile;
   company?: string;
+  role: Role;
 }
 
 function score(q: Question, c: ScoreCtx): number {
@@ -136,9 +138,10 @@ function score(q: Question, c: ScoreCtx): number {
   // Generated questions for the company being targeted are the most relevant.
   const gen = q.generated;
   if (gen && c.company && gen.company && gen.company.toLowerCase() === c.company.toLowerCase()) sc += 4;
+  else if (gen?.roleTitle) sc += 4; // written for this custom role
   else if (gen && gen.profileId && gen.profileId === profile.id) sc += 1;
   if (q.tags?.some((t) => jd.words.includes(t))) sc += 3;
-  if (q.tags?.some((t) => ['ai', 'llm', 'rag', 'genai', 'openai', 'agent'].includes(t)) && !jd.ai) sc -= 1.5;
+  if (q.tags?.some((t) => ['ai', 'llm', 'rag', 'genai', 'openai', 'agent'].includes(t)) && !jd.ai && c.role !== 'ai') sc -= 1.5;
   if (jd.senior && q.difficulty === 3) sc += 1.5;
   if (!jd.senior && jd.words.length && q.difficulty === 3) sc -= 0.5;
   if (recent.has(q.id)) sc -= 6;
@@ -152,6 +155,7 @@ function rank(pool: Question[], ctx: ScoreCtx): Question[] {
 
 export function selectPlan(opts: {
   role: Role;
+  customRole?: CustomRole;
   round: RoundType;
   format: 'drill' | 'round';
   jd?: string;
@@ -160,15 +164,18 @@ export function selectPlan(opts: {
   profileId?: string;
   company?: string;
 }): string[] {
-  const ctx: ScoreCtx = { jd: analyzeJd(opts.jd), recent: recentQuestionIds(), targetSkill: opts.targetSkill, profile: profileFor(opts.profileId), company: opts.company };
+  const ctx: ScoreCtx = { jd: analyzeJd(opts.jd), recent: recentQuestionIds(), targetSkill: opts.targetSkill, profile: profileFor(opts.profileId), company: opts.company, role: bankRole(opts) };
   const exclude = new Set(opts.exclude || []);
   const QUESTIONS = allQuestions();
-  let pool = QUESTIONS.filter((q) => q.round === opts.round && q.roles.includes(opts.role) && !exclude.has(q.id));
+  let pool = QUESTIONS.filter((q) => q.round === opts.round && fitsRole(q, opts) && !exclude.has(q.id));
   if (opts.targetSkill) {
-    const withSkill = pool.filter((q) => q.skills.some((r) => (typeof r === 'string' ? r : r[0]) === opts.targetSkill));
+    const onSkill = (q: Question) => skillIds(q).includes(opts.targetSkill!);
+    const unused = pool.filter(onSkill);
+    // Out of unused questions: repeat one on this skill, because any other question could not test it.
+    const withSkill = unused.length ? unused : QUESTIONS.filter((q) => q.round === opts.round && fitsRole(q, opts) && onSkill(q));
     if (withSkill.length) pool = withSkill;
   }
-  if (!pool.length) pool = QUESTIONS.filter((q) => q.round === opts.round && q.roles.includes(opts.role));
+  if (!pool.length) pool = QUESTIONS.filter((q) => q.round === opts.round && fitsRole(q, opts));
 
   if (opts.round === 'customer') {
     // Pick one brief and run its stages in order; a drill runs two stages.
@@ -200,13 +207,15 @@ export function selectPlan(opts: {
 }
 
 /** Default loop rounds per role; the JD can add an Applied AI emphasis but rounds stay the same. */
-export function defaultLoop(role: Role): RoundType[] {
-  switch (role) {
-    case 'backend':
-      return ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'];
+export function defaultLoop(r: RoleRef): RoundType[] {
+  switch (bankRole(r)) {
+    case 'fresher':
+      return ['recruiter', 'coding', 'technical', 'project', 'behavioral'];
     case 'sde2':
-      return ['recruiter', 'coding', 'coding', 'technical', 'system_design', 'behavioral'];
+      return r.role === 'custom' ? ['recruiter', 'technical', 'system_design', 'project', 'behavioral'] : ['recruiter', 'coding', 'coding', 'technical', 'system_design', 'behavioral'];
     case 'fde':
       return ['recruiter', 'coding', 'technical', 'customer', 'system_design', 'behavioral'];
+    default:
+      return ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'];
   }
 }

@@ -78,7 +78,7 @@ Everything except the optional web search stays on the machine. The server liste
 | `server/engine/interview.ts` | Session lifecycle: start, answer, follow-up, hint, closing, end, grade, re-grade, retry. The largest module. |
 | `server/engine/bank.ts` | Question selection and scoring, rubric resolution, job-description analysis, round sizes and timings. |
 | `server/engine/generate.ts` | AI-written questions (with optional web search), coding-problem generation and validation, loop-from-JD suggestions. |
-| `server/engine/claude.ts` | Finds the Claude CLI and calls it in JSON mode; extracts the JSON reply. |
+| `server/engine/claude.ts` | Finds the Claude CLI and calls it in JSON mode; extracts the JSON reply, tolerating stray braces and text around it. |
 | `server/engine/demo.ts` | The rule-based interviewer and keyword grader used in demo mode and when an AI call fails. |
 | `server/engine/progress.ts` | Progress items, spaced-repetition scheduling, the review queue and "Practice next". |
 | `server/engine/delivery.ts` | Spoken-delivery scoring from recording metrics and Whisper output. |
@@ -87,12 +87,14 @@ Everything except the optional web search stays on the machine. The server liste
 | `server/engine/notes.ts` | Notes folders, the PDF queue, AI note writing, quality checks, term matching. |
 | `server/pdf.ts` | Text per page from a PDF, with OCR for scanned pages. |
 | `server/engine/notesChat.ts` | Chat about a folder: picks passages, asks the model, checks its sources. |
+| `server/engine/quiz.ts` | Quizzes from a folder: picks terms, writes and grades questions, schedules missed terms. |
+| `server/engine/roles.ts` | Custom role cleaning, which bank questions fit a role, and the job and level instructions for prompts. |
 | `server/notesPdf.ts` | Notes and chat as PDF downloads. |
 | `shared/markdown.ts` | Parses the Markdown subset used in chat answers, for the page and the PDF. |
 | `server/excel.ts` | Builds the folder workbook and merges duplicate terms. |
 | `server/codeRunner.ts` | Runs Java, Python and JavaScript solutions against a problem's tests. |
 | `server/whisper.ts` | Finds the local whisper.cpp build and transcribes recordings. |
-| `server/content/` | Seeded data: `questions.ts` (bank and customer briefs), `skills.ts` (rubric taxonomy), `coding.ts` (problems and tests), `profiles.ts` (interview styles), `stories.ts` (starter stories). |
+| `server/content/` | Seeded data: `questions.ts` and `questionsByRole.ts` (bank and customer briefs), `skills.ts` (rubric taxonomy), `coding.ts` and `codingByRole.ts` (problems and tests), `profiles.ts` (interview styles), `stories.ts` (starter stories). |
 | `web/` | React UI built with Vite. `pages/` has one file per screen; `components/` has the code editor, design pad and trend charts; `api.ts` is the typed API client. |
 | `scripts/e2e-api.ts` | End-to-end API test that starts the real server against a throwaway data folder. |
 | `scripts/setup-whisper.sh` | One-time build of whisper.cpp and model download into `tools/`. |
@@ -182,7 +184,9 @@ All model calls go through `callModel` in `server/engine/llm.ts`, which routes t
 
 API keys live in the settings record in `data/db.json` or in environment variables (`GEMINI_API_KEY`, `OPENAI_COMPAT_API_KEY`, `ANTHROPIC_API_KEY`); a saved key takes priority. `server/settings.ts` strips them from every response to the browser and from exports. For getting and saving a key, see the [README](../README.md#getting-a-free-key-and-saving-it).
 
-Every AI call in the interview flow is wrapped in `withFallback`. If the session is in demo mode, or the call throws (including a provider rate limit) or returns unusable JSON, the matching rule-based function in `demo.ts` runs instead and the turn is labelled with its source (`ai` or `demo`). An interview never stops because of an AI failure.
+A reply that is not usable JSON is asked for once more, for every provider and every AI call.
+
+Every AI call in the interview flow is wrapped in `withFallback`. If the session is in demo mode, or the call throws (including a provider rate limit) or returns unusable JSON twice, the matching rule-based function in `demo.ts` runs instead and the turn is labelled with its source (`ai` or `demo`). An interview never stops because of an AI failure.
 
 | AI call | Where | Timeout | Fallback |
 |---|---|---|---|
@@ -196,6 +200,9 @@ Every AI call in the interview flow is wrapped in `withFallback`. If the session
 | Write notes for a section, and rewrite weak ones | `notes.ts` | 300 s, 240 s | the PDF is paused and can be resumed |
 | Separate overlapping questions | `notes.ts` | 240 s | the notes are kept as they are |
 | Sort a resume into jobs and projects | `resume.ts` | 240 s | none: the error is shown, and the profile can be filled in by hand |
+| Suggest a role from the resume | `resume.ts` | 90 s | none: the error is shown, and the role can be typed |
+| Write quiz questions | `quiz.ts` | 180 s | questions made from the notes' definitions |
+| Grade a written quiz answer | `quiz.ts` | 90 s | none: the error is shown and the answer is kept |
 | Keywords for a large folder | `notesChat.ts` | 45 s | the words of the question |
 | Chat answer | `notesChat.ts` | 180 s | none: the error is shown and the question is kept |
 | Suggest loop from JD | `suggestLoop` | 90 s | `demoLoopSuggestion` |
@@ -276,6 +283,16 @@ flowchart LR
 
 The limit is 60,000 characters of material, or 16,000 for OpenAI-compatible services because of their free-tier limits. Search is by words rather than embeddings, so it works with every provider and needs no extra model or index; the keyword step covers synonyms and follow-ups such as "why is that?". An answer that names no real passage is never shown as coming from the PDFs. The last 12 messages are sent with each question.
 
+### Quiz from a folder
+
+`quiz.ts` merges duplicate terms across PDFs and picks the ones that are due, then new ones, then those asked longest ago. The AI writes the questions in batches, alternating multiple choice and short answer; the server shuffles the options. Solutions stay on the server until a question is answered. If grading fails, the question stays open, so an AI error never counts as a wrong answer.
+
+Only missed terms are scheduled. They use the same boxes as [progress items](#progress-and-spaced-repetition), stored on the term itself, and a rewrite of the notes keeps them. Practice before the due date does not move the schedule. The last 20 quizzes of a folder are kept.
+
+## Roles
+
+A role decides which bank questions, rounds and level apply. `custom` is described by `CustomRole` (title, level, skills) in settings and copied into every session, loop and progress item, so changing it later does not alter old work. `roles.ts` adds the job and level to the interviewer, grader and question-writer prompts. For a custom role, technical, system design and project questions are always AI-written; other rounds borrow the Fresher or SDE II bank, depending on the level. The rubric skill `role-knowledge` covers job-specific knowledge that has no skill of its own.
+
 ## Code runner
 
 `codeRunner.ts` writes the candidate's code and a test harness to a fresh temp folder, runs it, and parses the final `RESULT passed/total` line.
@@ -323,6 +340,7 @@ The browser measures timing and pitch itself, because Whisper's word timings wer
 | `questions` | AI-generated questions with their source metadata | `generate.ts` |
 | `notefolders`, `notes` | Notes folders, and one record per PDF with its status and terms | `notes.ts` |
 | `notechats` | One conversation per notes folder, with sources | `notesChat.ts` |
+| `quizzes` | Quizzes with questions, solutions and results | `quiz.ts` |
 | `problems` | AI-generated coding problems with their test spec and validated languages | `generate.ts` |
 
 Every other module goes through the store's `get`, `put`, `all` and `remove` functions. Moving to SQLite or Postgres would mean replacing `store.ts`, plus a one-time import of `db.json`.
@@ -369,7 +387,7 @@ sequenceDiagram
 
 ## Frontend
 
-The UI is a small React app with hash routing in `web/main.tsx`. Its routes are `#/`, `#/session/:id`, `#/review/:id`, `#/progress`, `#/progress/trends`, `#/notes`, `#/notes/:id`, `#/notes/:id/ask`, `#/profile`, `#/stories` and `#/settings`. A context provider holds the AI status, Whisper status and settings. All server calls go through `web/api.ts`, which reuses the types from `shared/types.ts`, so the API contract is checked at compile time on both sides.
+The UI is a small React app with hash routing in `web/main.tsx`. Its routes are `#/`, `#/session/:id`, `#/review/:id`, `#/progress`, `#/progress/trends`, `#/notes`, `#/notes/:id`, `#/notes/:id/ask`, `#/notes/:id/quiz`, `#/profile`, `#/stories` and `#/settings`. A context provider holds the AI status, Whisper status and settings. All server calls go through `web/api.ts`, which reuses the types from `shared/types.ts`, so the API contract is checked at compile time on both sides.
 
 Trend charts are hand-written SVG in `web/components/Trends.tsx`, with no chart library. Colours come from CSS variables in `web/styles.css` with separate light and dark values.
 

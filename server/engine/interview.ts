@@ -2,11 +2,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
-  AiStatus, AudioMetrics, Feedback, HintKind, Loop, Mode, ProgressItem, Role, RoundType, Session, Settings, Story, Turn,
+  CustomRole, AiStatus, AudioMetrics, Feedback, HintKind, Loop, Mode, ProgressItem, Role, RoundType, Session, Settings, Story, Turn,
 } from '../../shared/types.js';
 import type { Language } from '../../shared/types.js';
-import { LANGUAGE_LABELS, ROLE_LABELS, ROUND_LABELS } from '../../shared/types.js';
+import { LANGUAGE_LABELS, ROLE_ROUNDS, ROUND_LABELS } from '../../shared/types.js';
 import { store, uid } from '../store.js';
+import { roleLabel, roleNote } from './roles.js';
+import { runtimes } from '../codeRunner.js';
 import { getQuestion, rubricFor, selectPlan, briefFor, skillIds, ROUND_COUNTS, ROUND_MINUTES, MAX_FOLLOWUPS } from './bank.js';
 import { getProblem, languagesFor, starterFor } from '../content/coding.js';
 import { profileFor } from '../content/profiles.js';
@@ -83,7 +85,7 @@ const NO_BACKGROUND = '(none given: ask what they personally owned, and assume n
 
 function context(s: Session, q?: Question, story?: Story): string {
   const lines = [
-    `ROLE: ${ROLE_LABELS[s.role]}`,
+    `ROLE: ${roleLabel(s)}`,
     `ROUND: ${ROUND_LABELS[s.round]} (${s.mode === 'mock' ? 'mock interview' : 'coaching'})`,
     `CANDIDATE BACKGROUND NOTES (candidate-written; do not embellish):\n${candidateBackground() || NO_BACKGROUND}`,
   ];
@@ -115,8 +117,9 @@ function context(s: Session, q?: Question, story?: Story): string {
 function system(s: Session): string {
   const p = profileFor(s.profileId);
   return [
-    `You are a realistic, rigorous interviewer for a ${ROLE_LABELS[s.role]} role, running the ${ROUND_LABELS[s.round]} round.`,
+    `You are a realistic, rigorous interviewer for a ${roleLabel(s)} role, running the ${ROUND_LABELS[s.round]} round.`,
     'Be direct and concise like a real interviewer: one question at a time, spoken style, no praise padding.',
+    roleNote(s),
     p.interviewer,
     s.company ? `The candidate is preparing for ${s.company}: probe the way ${s.company} interviewers are known to, but never claim to work there.` : '',
     'Ground everything in what the candidate actually said or wrote. Never invent facts about the candidate: do not assume metrics, responsibilities, team sizes or customer-facing experience they did not state.',
@@ -138,6 +141,7 @@ async function withFallback<T>(s: Session, ai: () => Promise<T>, demo: () => T):
 // ── Lifecycle ──────────────────────────────────────────────────────────
 export interface StartOpts {
   role: Role;
+  customRole?: CustomRole;
   round: RoundType;
   format: 'drill' | 'round';
   mode: Mode;
@@ -158,12 +162,14 @@ export interface StartOpts {
   retryOf?: { sessionId: string; questionId: string };
 }
 
-/** Pick the coding language for a problem: the requested one if offered, else the first available. */
-function initCode(s: Session, problemId: string, wanted?: Language) {
+/** Pick the coding language for a problem: the requested one if it is offered and installed, else the first that is. */
+async function initCode(s: Session, problemId: string, wanted?: Language) {
   const p = getProblem(problemId);
   if (!p) return;
   const langs = languagesFor(p);
-  const lang = wanted && langs.includes(wanted) ? wanted : langs[0] || 'java';
+  const installed = await runtimes();
+  const usable = langs.filter((l) => installed[l]);
+  const lang = wanted && usable.includes(wanted) ? wanted : usable[0] || langs[0] || 'java';
   s.artifacts.language = lang;
   s.artifacts.code = starterFor(p, lang);
   s.artifacts.codeByLang = { [lang]: s.artifacts.code };
@@ -172,9 +178,13 @@ function initCode(s: Session, problemId: string, wanted?: Language) {
 export async function startSession(o: StartOpts): Promise<Session> {
   const settings = getSettings();
   const item = o.progressItemId ? store.get<ProgressItem>('progress', o.progressItemId) : undefined;
+  if (!ROLE_ROUNDS[o.role]?.includes(o.round) && !(o.plan?.length || item)) throw new Error('This role does not have that round');
+  const customRole = o.role === 'custom' ? o.customRole || settings.customRole : undefined;
+  if (o.role === 'custom' && !customRole) throw new Error('Describe your role first');
   const exclude = item ? item.usedQuestionIds : [];
   let plan = o.plan?.length ? o.plan : selectPlan({
     role: o.role,
+    customRole,
     round: o.round,
     format: o.format,
     jd: o.jd,
@@ -187,16 +197,19 @@ export async function startSession(o: StartOpts): Promise<Session> {
   const first = getQuestion(plan[0]);
   const outOfQuestions = !!o.targetSkill && (!first || !skillIds(first).includes(o.targetSkill) || exclude.includes(first.id));
   const ai = aiStatus().active === 'ai';
+  // The built-in bank cannot know the user's own job, so its job-specific rounds are always written for it.
+  const written = !!customRole && ['technical', 'system_design', 'project'].includes(o.round);
   let freshNote = '';
   let fresh = false;
-  if (!o.plan?.length && ai && GENERATABLE.includes(o.round) && (o.fresh || outOfQuestions)) {
+  if (!o.plan?.length && ai && GENERATABLE.includes(o.round) && (o.fresh || outOfQuestions || written)) {
     try {
       const qs = await generateQuestions({
         role: o.role,
+        customRole,
         round: o.round,
         count: o.format === 'drill' ? 1 : ROUND_COUNTS[o.round],
         model: settings.model,
-        web: webSearchAvailable(settings),
+        web: webSearchAvailable(settings) && (!!o.fresh || !written),
         jd: o.jd,
         company: o.company,
         profileId: o.profileId,
@@ -211,11 +224,13 @@ export async function startSession(o: StartOpts): Promise<Session> {
       console.warn('[generate] falling back to the bank:', e.message);
       freshNote = `Could not generate fresh questions (${e.message.slice(0, 160)}). Using the question bank instead.`;
     }
-  } else if (o.fresh && !ai) freshNote = 'Fresh questions need an AI provider; demo mode uses the question bank.';
+  } else if (written && !ai && !o.plan?.length) freshNote = `Questions for "${customRole.title}" need an AI provider; this round uses general software questions.`;
+  else if (o.fresh && !ai) freshNote = 'Fresh questions need an AI provider; demo mode uses the question bank.';
   else if (o.fresh) freshNote = `${ROUND_LABELS[o.round]} questions come from the built-in briefs; using the bank.`;
   const s: Session = {
     id: uid('s'),
     role: o.role,
+    customRole,
     round: o.round,
     format: o.format,
     mode: o.isRetest ? 'mock' : o.mode,
@@ -246,12 +261,12 @@ export async function startSession(o: StartOpts): Promise<Session> {
     durationMin: o.format === 'drill' ? 15 : ROUND_MINUTES[o.round],
   };
   const q = getQuestion(plan[0])!;
-  if (q.problemId) initCode(s, q.problemId, o.language || settings.codeLanguage);
+  if (q.problemId) await initCode(s, q.problemId, o.language || settings.codeLanguage);
   const intro =
     o.retryOf
       ? 'Retry: same question as before. Use the feedback — headline first, then the parts you missed. Mock rules, no hints.'
       : o.isRetest
-      ? `Retest: ${SKILLS[o.targetSkill!]?.label}. This is a fresh question, mock rules — no hints. Take your time.`
+      ? `Retest: ${SKILLS[o.targetSkill!]?.label}. ${exclude.includes(plan[0]) ? 'You have seen every question on this skill, so this one comes back.' : 'This is a fresh question,'} ${exclude.includes(plan[0]) ? 'Mock' : 'mock'} rules — no hints. Take your time.`
       : `${ROUND_LABELS[o.round]} — ${o.format === 'drill' ? '15-minute drill' : `about ${s.durationMin} minutes`}, ${s.mode === 'mock' ? 'mock mode: feedback comes at the end' : 'coaching mode: ask for a hint any time'}.`;
   const style = [s.profileId ? profileFor(s.profileId).label + ' style' : '', s.company ? `targeting ${s.company}` : ''].filter(Boolean).join(', ');
   s.turns.push(turn({ who: 'system', kind: 'info', text: intro + (style ? ` (${style}.)` : '') }));
@@ -268,7 +283,7 @@ export async function startSession(o: StartOpts): Promise<Session> {
   return save(s);
 }
 
-function advance(s: Session) {
+async function advance(s: Session) {
   s.qIndex += 1;
   if (s.qIndex >= s.plan.length) {
     s.phase = 'closing';
@@ -285,7 +300,7 @@ function advance(s: Session) {
     return;
   }
   const q = getQuestion(s.plan[s.qIndex])!;
-  if (q.problemId && !s.artifacts.code) initCode(s, q.problemId, getSettings().codeLanguage);
+  if (q.problemId && !s.artifacts.code) await initCode(s, q.problemId, getSettings().codeLanguage);
   s.turns.push(turn({ who: 'interviewer', kind: 'question', text: questionText(q, !q.briefId || s.qIndex === 0, s), questionId: q.id, persona: personaFor(q), source: 'demo' }));
 }
 
@@ -392,7 +407,7 @@ export async function submitAnswer(
     s.probesAsked[q.id] = [...(s.probesAsked[q.id] || []), next.probe];
     s.turns.push(turn({ who: 'interviewer', kind: 'followup', text: next.text, questionId: q.id, persona: personaFor(q), source }));
   } else {
-    advance(s);
+    await advance(s);
   }
   return save(s);
 }
@@ -405,10 +420,10 @@ function recordStoryUse(story: Story | undefined, s: Session, q: Question) {
   }
 }
 
-export function nextQuestion(id: string): Session {
+export async function nextQuestion(id: string): Promise<Session> {
   const s = store.get<Session>('sessions', id);
   if (!s || s.status !== 'active') throw new Error('Session not active');
-  if (s.phase === 'question') advance(s);
+  if (s.phase === 'question') await advance(s);
   return save(s);
 }
 
@@ -503,7 +518,8 @@ async function aiGrade(s: Session): Promise<Omit<Feedback, 'createdProgressIds' 
   const closing = s.turns.filter((t) => t.who === 'candidate' && !t.questionId).map((t) => t.text).join(' ');
   const spoken = s.turns.some((t) => t.viaVoice);
   const prompt = [
-    `ROLE: ${ROLE_LABELS[s.role]}. ROUND: ${ROUND_LABELS[s.round]}. MODE: ${s.mode}.`,
+    `ROLE: ${roleLabel(s)}. ROUND: ${ROUND_LABELS[s.round]}. MODE: ${s.mode}.`,
+    roleNote(s),
     s.jd ? `JOB DESCRIPTION (excerpt): ${s.jd.slice(0, 2000)}` : '',
     `CANDIDATE BACKGROUND NOTES: ${candidateBackground() || NO_BACKGROUND}`,
     `CRITERIA FOR THIS ROUND: ${ROUND_CRITERIA[s.round]}`,
@@ -529,7 +545,7 @@ async function aiGrade(s: Session): Promise<Omit<Feedback, 'createdProgressIds' 
 - A short clarifying question before answering (marked [CLARIFYING QUESTION]) is good interview practice. Never call it a thin or weak answer, never advise against asking it, and count it as evidence of clarifying requirements.
 - The interviewer's follow-ups sometimes paraphrase the candidate imperfectly. Judge the candidate ONLY against their own words (prefer the VERBATIM transcript). If the candidate corrects a paraphrase and the correction matches what they actually said, the correction is accurate and must not be counted against them; you may still note if they then did not answer the substance of the follow-up.`,
     `TASK: Grade the round. Mark a rubric point met ONLY if the candidate's own words or work demonstrate it, and give a short exact quote as evidence (or "Not addressed"). Scores are 1-4 where 4 = strong hire at this level. Choose up to 2 improvements with the biggest impact; each must use one of the rubric skill ids above, quote the candidate, say concretely what was missing, give 2-4 ordered steps to fix it (each starts with a verb and is specific to this question, not generic advice), an example of exactly how the missing part could be said, and a short retry or drill. Then list the top 3 things to do differently next session, each specific enough to check afterwards.
-For EVERY question, also write a model answer: what a strong ${ROLE_LABELS[s.role]} candidate would say aloud, first person, headline first, structured, 120-220 words${s.round === 'coding' ? ' (explain clarifications, approach, why it is correct, complexity, edge cases and testing; no code)' : ''}. Use the candidate's background only where they actually stated it, and write numbers they would need to supply as placeholders like [X ms] instead of inventing metrics. Then write a strong answer (40-100 words) to each follow-up the interviewer actually asked on that question, quoting the follow-up. Be direct and concise. Do not invent anything the candidate did not say.
+For EVERY question, also write a model answer: what a strong ${roleLabel(s)} candidate would say aloud, first person, headline first, structured, 120-220 words${s.round === 'coding' ? ' (explain clarifications, approach, why it is correct, complexity, edge cases and testing; no code)' : ''}. Use the candidate's background only where they actually stated it, and write numbers they would need to supply as placeholders like [X ms] instead of inventing metrics. Then write a strong answer (40-100 words) to each follow-up the interviewer actually asked on that question, quoting the follow-up. Be direct and concise. Do not invent anything the candidate did not say. The candidate reads this themselves: in every field speak to them as "you", never "the candidate" or "they".
 JSON:
 {"summary": "<2 sentences>", "signal": "Strong hire|Lean hire|Lean no hire|No hire",
  "technical": {"score": 1, "why": "..."}, "reasoning": {"score": 1, "why": "..."}, "clarity": {"score": 1, "why": "..."},

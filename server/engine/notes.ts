@@ -5,7 +5,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { NoteDoc, NoteFolder, NoteTerm } from '../../shared/types.js';
+import type { NoteDoc, NoteFolder, NoteTerm, Quiz } from '../../shared/types.js';
 import { store, uid } from '../store.js';
 import { getSettings } from '../settings.js';
 import { readPdf, type PageText } from '../pdf.js';
@@ -28,13 +28,15 @@ export function getFolder(id: string): NoteFolder {
   return f;
 }
 
+export const isTermDue = (t: NoteTerm) => !!t.quiz?.dueAt && t.quiz.dueAt <= Date.now();
+
 export function listFolders() {
   return store
     .all<NoteFolder>('notefolders')
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .map((f) => {
       const docs = docsIn(f.id);
-      return { ...f, docs: docs.length, terms: docs.reduce((n, d) => n + d.terms.length, 0), busy: docs.some((d) => BUSY.includes(d.status)) };
+      return { ...f, docs: docs.length, terms: docs.reduce((n, d) => n + d.terms.length, 0), due: docs.reduce((n, d) => n + d.terms.filter(isTermDue).length, 0), busy: docs.some((d) => BUSY.includes(d.status)) };
     });
 }
 
@@ -51,6 +53,7 @@ export function deleteFolder(id: string) {
   getFolder(id);
   for (const d of docsIn(id)) deleteDoc(d.id);
   store.remove('notechats', id);
+  for (const q of store.all<Quiz>('quizzes')) if (q.folderId === id) store.remove('quizzes', q.id);
   store.remove('notefolders', id);
 }
 
@@ -161,7 +164,8 @@ export function rewriteDoc(id: string): NoteDoc {
   if (BUSY.includes(d.status)) throw new Error('This PDF is still being processed.');
   if (providerStatus().active !== 'ai') throw new Error('Connect an AI provider in Settings first.');
   if (!fs.existsSync(pdfPath(id))) throw new Error('The PDF file is missing. Upload it again to rewrite its notes.');
-  update(id, { terms: d.terms.filter((t) => t.edited), sectionsDone: [] });
+  const quizBefore = { ...d.quizBefore, ...Object.fromEntries(d.terms.flatMap((t) => (t.quiz && !t.edited ? mergeKey(t.term).map((k) => [k, t.quiz!]) : []))) };
+  update(id, { terms: d.terms.filter((t) => t.edited), sectionsDone: [], quizBefore });
   return resumeDoc(id);
 }
 
@@ -257,11 +261,11 @@ const RULES = `HOW TO WRITE EACH FIELD (every field except topic and term is com
 - exampleSource: "pdf" if that example is in the text, "ai" if you added it.
 - question: the question an interviewer would most likely ask about it, ending with "?". Prefer "when", "why", "how" and comparison questions over "what is".
 - answer: what a strong candidate would say aloud to that question, 60-130 words in 3-6 full sentences. Answer directly in the first sentence, then explain the reasoning, and include a trade-off, limitation or practical consideration. Speaking as "I would…" is fine, but never claim past experience, projects or measurements.
-- pages: the page numbers it comes from, taken from the [[Page N]] markers.
+- pages: the page numbers that explain it, taken from the [[Page N]] markers.
 Keep concrete facts worth quoting in an interview: if the text gives a figure, limit, formula or rule of thumb for a term, state it in the definition or the answer.
 Every question must need a different answer. If two terms lead to nearly the same question (for example "when would you use X instead of building your own?"), ask about a different side of one of them, or leave the weaker term out.
 Write for someone who has not seen the text: never mention "the text", "the PDF", "the course" or "the author".
-Stay faithful to the text. If it contains an obvious scanning error, use the intended word. If it is outdated or wrong on a point, give the correct information.`;
+Stay faithful to the text. Only write about concepts the text itself explains: never add a related concept to make the list complete, even a well-known one. If it contains an obvious scanning error, use the intended word. If it is outdated or wrong on a point, give the correct information.`;
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
@@ -452,10 +456,11 @@ async function processDoc(id: string) {
     // Re-read: terms may have been edited or deleted while the model was working.
     const now = store.get<NoteDoc>('notes', id);
     if (!now) return;
+    for (const t of terms) t.quiz = mergeKey(t.term).map((k) => now.quizBefore?.[k]).find(Boolean);
     update(id, { terms: [...now.terms, ...terms], sectionsDone: [...now.sectionsDone, i] });
   }
   if (sections.length > 1) await separateQuestions(id, getSettings().model);
   const done = store.get<NoteDoc>('notes', id);
   if (!done) return;
-  update(id, { status: 'ready', message: done.terms.length ? undefined : 'No interview-worthy terms were found in this PDF.' });
+  update(id, { status: 'ready', quizBefore: undefined, message: done.terms.length ? undefined : 'No interview-worthy terms were found in this PDF.' });
 }

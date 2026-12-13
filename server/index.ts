@@ -1,6 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
+import { ROLES } from '../shared/types.js';
 import type { Language, Loop, ProgressItem, Role, RoundType, Session, Settings, Story } from '../shared/types.js';
 import { store, uid } from './store.js';
 import {
@@ -24,8 +25,9 @@ import { seedStories } from './content/stories.js';
 import {
   addPdf, deleteDoc, deleteFolder, deleteTerm, docsIn, editTerm, getDoc, getFolder, listFolders, pauseDoc, pdfPath, recoverInterrupted, resumeDoc, rewriteDoc, saveFolder,
 } from './engine/notes.js';
-import { candidateBackground, deleteResume, extractResume, getResume, readResume, saveResume } from './engine/resume.js';
+import { candidateBackground, deleteResume, extractResume, getResume, readResume, saveResume, suggestRole } from './engine/resume.js';
 import { askNotes, clearChat, getChat } from './engine/notesChat.js';
+import { answerQuiz, finishQuiz, getQuiz, quizOverview, startQuiz } from './engine/quiz.js';
 import { folderWorkbook } from './excel.js';
 import { chatPdf, folderPdf } from './notesPdf.js';
 
@@ -51,7 +53,6 @@ app.get('/api/skills', wrap(() => SKILLS));
 app.get('/api/profiles', wrap(() => PROFILES));
 
 const LANGS: Language[] = ['java', 'python', 'javascript'];
-const ROLES: Role[] = ['backend', 'sde2', 'fde'];
 /** Options shared by every way of starting a session. */
 function startExtras(b: any) {
   const settings = getSettings();
@@ -106,7 +107,7 @@ app.get('/api/sessions', wrap(() =>
     .all<Session>('sessions')
     .sort((a, b) => b.startedAt - a.startedAt)
     .map((s) => ({
-      id: s.id, role: s.role, round: s.round, format: s.format, mode: s.mode, status: s.status, demo: s.demo, startedAt: s.startedAt,
+      id: s.id, role: s.role, customRole: s.customRole, round: s.round, format: s.format, mode: s.mode, status: s.status, demo: s.demo, startedAt: s.startedAt,
       endedAt: s.endedAt, isRetest: s.isRetest, loopId: s.loopId, signal: s.feedback?.signal, targetSkill: s.targetSkill,
       scores: s.feedback ? [s.feedback.technical.score, s.feedback.reasoning.score, s.feedback.clarity.score] : null,
       hints: s.hints.length, improvements: s.feedback?.improvements.map((i) => i.skill) || [],
@@ -127,7 +128,7 @@ app.get('/api/sessions/:id', wrap((req) => {
   return decorate(s);
 }));
 app.post('/api/sessions/:id/answer', wrap(async (req) => decorate(await submitAnswer(req.params.id as string, req.body))));
-app.post('/api/sessions/:id/next', wrap((req) => decorate(nextQuestion(req.params.id as string))));
+app.post('/api/sessions/:id/next', wrap(async (req) => decorate(await nextQuestion(req.params.id as string))));
 app.post('/api/sessions/:id/hint', wrap(async (req) => decorate(await requestHint(req.params.id as string))));
 app.post('/api/sessions/:id/artifacts', wrap((req) => ({ ok: true, artifacts: updateArtifacts(req.params.id as string, req.body).artifacts })));
 app.post('/api/sessions/:id/end', wrap(async (req) => decorate(await endSession(req.params.id as string))));
@@ -138,7 +139,7 @@ app.post('/api/sessions/:id/retry', wrap(async (req) => {
   const questionId = String(req.body.questionId || '');
   if (!orig.plan.includes(questionId) || !getQuestion(questionId)) throw new Error('That question is not part of this session');
   const s = await startSession({
-    role: orig.role, round: orig.round, format: 'drill', mode: 'mock', jd: orig.jd, interviewDate: orig.interviewDate,
+    role: orig.role, customRole: orig.customRole, round: orig.round, format: 'drill', mode: 'mock', jd: orig.jd, interviewDate: orig.interviewDate,
     ...startExtras({ profileId: orig.profileId || 'general', company: orig.company || '', fresh: false, language: orig.artifacts.language }),
     plan: [questionId],
     retryOf: { sessionId: orig.id, questionId },
@@ -188,6 +189,7 @@ app.post('/api/questions/generate', wrap(async (req) => {
   const settings = getSettings();
   if (aiStatus().active !== 'ai') throw new Error('Generating questions needs an AI provider (demo mode is on).');
   if (!ROLES.includes(b.role)) throw new Error('Pick a role');
+  if (b.role === 'custom' && !settings.customRole) throw new Error('Describe your role on the Practice page first');
   if (!GENERATABLE.includes(b.round)) throw new Error('This round cannot be generated');
   const qs = await generateQuestions({
     role: b.role,
@@ -199,6 +201,7 @@ app.post('/api/questions/generate', wrap(async (req) => {
     company: b.company || undefined,
     profileId: b.profileId,
     background: candidateBackground(),
+    customRole: b.role === 'custom' ? settings.customRole : undefined,
   });
   return { created: qs.length, ids: qs.map((q) => q.id) };
 }));
@@ -210,13 +213,14 @@ app.delete('/api/questions/generated/:id', wrap((req) => {
 app.post('/api/jd/suggest-loop', wrap(async (req) => {
   const { role, jd } = req.body;
   if (!ROLES.includes(role)) throw new Error('Pick a role');
+  const ref = { role, customRole: getSettings().customRole };
   if (!jd || String(jd).trim().length < 40) throw new Error('Paste a job description first');
-  if (aiStatus().active !== 'ai') return demoLoopSuggestion(role, jd);
+  if (aiStatus().active !== 'ai') return demoLoopSuggestion(ref, jd);
   try {
-    return await suggestLoop(role, String(jd), getSettings().model);
+    return await suggestLoop(ref, String(jd), getSettings().model);
   } catch (e: any) {
     console.warn('[jd] falling back to rules:', e.message);
-    return demoLoopSuggestion(role, jd);
+    return demoLoopSuggestion(ref, jd);
   }
 }));
 
@@ -224,12 +228,15 @@ app.get('/api/trends', wrap(() => trends()));
 
 // ── Loops ──────────────────────────────────────────────────────────────
 app.get('/api/loops', wrap(() => store.all<Loop>('loops').sort((a, b) => b.createdAt - a.createdAt)));
-app.get('/api/loops/default/:role', wrap((req) => defaultLoop(req.params.role as Role)));
+app.get('/api/loops/default/:role', wrap((req) => defaultLoop({ role: req.params.role as Role, customRole: getSettings().customRole })));
 app.post('/api/loops', wrap((req) => {
   const b = req.body;
-  const rounds: RoundType[] = b.rounds?.length ? b.rounds : defaultLoop(b.role);
+  if (!ROLES.includes(b.role)) throw new Error('Pick a role');
+  const customRole = b.role === 'custom' ? getSettings().customRole : undefined;
+  if (b.role === 'custom' && !customRole) throw new Error('Describe your role first');
+  const rounds: RoundType[] = b.rounds?.length ? b.rounds : defaultLoop({ role: b.role, customRole });
   const loop: Loop = {
-    id: uid('l'), role: b.role, mode: b.mode || 'mock', jd: b.jd, interviewDate: b.interviewDate,
+    id: uid('l'), role: b.role, customRole, mode: b.mode || 'mock', jd: b.jd, interviewDate: b.interviewDate,
     profileId: b.profileId, company: b.company, fresh: !!b.fresh, focusSkills: Array.isArray(b.focusSkills) ? b.focusSkills.filter((x: string) => SKILLS[x]) : undefined,
     rounds: rounds.map((r) => ({ round: r, status: 'pending' })), createdAt: Date.now(), status: 'active',
   };
@@ -259,7 +266,7 @@ app.post('/api/loops/:id/continue', wrap(async (req) => {
     if (s && s.status === 'active') return decorate(s);
   }
   const s = await startSession({
-    role: loop.role, round: r.round, format: 'round', mode: loop.mode, jd: loop.jd, interviewDate: loop.interviewDate, loopId: loop.id, loopRoundIndex: idx,
+    role: loop.role, customRole: loop.customRole, round: r.round, format: 'round', mode: loop.mode, jd: loop.jd, interviewDate: loop.interviewDate, loopId: loop.id, loopRoundIndex: idx,
     ...startExtras({ profileId: loop.profileId, company: loop.company, fresh: loop.fresh }),
   });
   return decorate(s);
@@ -297,7 +304,8 @@ app.post('/api/progress/:id/start', wrap(async (req) => {
   const s = await startSession({
     ...startExtras({ fresh: false }),
     role: p.role,
-    round: roundForSkill(p.role, p.skill, p.round, p.usedQuestionIds),
+    customRole: p.customRole,
+    round: roundForSkill(p, p.skill, p.round, p.usedQuestionIds),
     format: 'drill',
     mode: retest ? 'mock' : 'coaching',
     jd: settings.jd,
@@ -315,6 +323,7 @@ app.post('/api/practice-next/start', wrap(async () => {
   const s = await startSession({
     ...startExtras({ fresh: false }),
     role: pn.role,
+    customRole: pn.customRole,
     round: pn.round,
     format: 'drill',
     mode: pn.action === 'retest' ? 'mock' : 'coaching',
@@ -352,6 +361,7 @@ app.get('/api/resume', wrap(() => getResume() || null));
 app.post('/api/resume/read', express.raw({ type: 'application/pdf', limit: '20mb' }), wrap((req) => readResume(String(req.query.name || ''), req.body as Buffer)));
 app.post('/api/resume/extract', wrap((req) => extractResume(req.body?.fileName, req.body?.text)));
 app.put('/api/resume', wrap((req) => saveResume(req.body)));
+app.post('/api/resume/suggest-role', wrap(() => suggestRole()));
 app.delete('/api/resume', wrap(() => {
   deleteResume();
   return { ok: true };
@@ -388,6 +398,11 @@ app.get('/api/notes/folders/:id/chat/pdf', wrap((req, res) => {
   res.attachment(fileSafe(f.name) + ' - chat.pdf');
   res.send(file);
 }));
+app.get('/api/notes/folders/:id/quiz', wrap((req) => quizOverview(req.params.id as string)));
+app.post('/api/notes/folders/:id/quiz', wrap((req) => startQuiz(req.params.id as string, req.body || {})));
+app.get('/api/quizzes/:id', wrap((req) => getQuiz(req.params.id as string)));
+app.post('/api/quizzes/:id/questions/:qid/answer', wrap((req) => answerQuiz(req.params.id as string, req.params.qid as string, req.body || {})));
+app.post('/api/quizzes/:id/finish', wrap((req) => finishQuiz(req.params.id as string)));
 app.post('/api/notes/folders/:id/pdfs', express.raw({ type: 'application/pdf', limit: '100mb' }), wrap((req) =>
   addPdf(req.params.id as string, String(req.query.name || ''), req.body as Buffer)));
 app.get('/api/notes/pdfs/:id/file', wrap((req, res) => {
@@ -411,7 +426,7 @@ app.delete('/api/notes/pdfs/:id/terms/:termId', wrap((req) => {
 
 // ── Backup ─────────────────────────────────────────────────────────────
 app.get('/api/export', (_req, res) => {
-  res.setHeader('Content-Disposition', `attachment; filename="mockio-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.setHeader('Content-Disposition', `attachment; filename="mockio-backup-${new Date().toLocaleDateString('en-CA')}.json"`);
   // API keys never leave the machine in a backup.
   const data = store.exportAll();
   if (data.settings?.main) delete (data.settings.main as Settings).apiKeys;

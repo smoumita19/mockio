@@ -1,19 +1,16 @@
 import { useEffect, useState } from 'react';
-import { api, go, type LoopSuggestion, type PracticeNext, type ReviewQueue, type SessionSummary } from '../api';
+import { api, go, type LoopSuggestion, type NoteFolderSummary, type PracticeNext, type ReviewQueue, type SessionSummary } from '../api';
 import { useApp } from '../main';
-import type { Loop, LoopRound, Mode, Profile, Role, RoundType } from '../../shared/types';
-import { ROLE_LABELS, ROUND_LABELS } from '../../shared/types';
+import type { CustomRole, Loop, LoopRound, Mode, Profile, Role, RoundType } from '../../shared/types';
+import { LEVEL_LABELS, ROLE_LABELS, ROLE_ROUNDS, ROLES, ROUND_LABELS, roleLabel } from '../../shared/types';
+import CustomRoleEditor from '../components/CustomRoleEditor';
 
-const ROLES: { id: Role; blurb: string }[] = [
-  { id: 'backend', blurb: 'Java, Spring Boot, REST, SQL/PostgreSQL, concurrency, transactions, reliability' },
-  { id: 'sde2', blurb: 'DSA (Java, Python or JavaScript), implementation, debugging, testing, system design, ownership' },
-  { id: 'fde', blurb: 'Practical coding, auth & integrations, customer discovery, rollout, stakeholders' },
-];
-
-const ROUNDS_FOR: Record<Role, RoundType[]> = {
-  backend: ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'],
-  sde2: ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'],
-  fde: ['recruiter', 'coding', 'technical', 'customer', 'system_design', 'project', 'behavioral'],
+const BLURBS: Record<Exclude<Role, 'custom'>, string> = {
+  fresher: 'Programming basics, OOP, data structures, SQL, web basics, easy coding, college projects',
+  backend: 'Java, Spring Boot, REST, SQL/PostgreSQL, concurrency, transactions, reliability',
+  sde2: 'DSA (Java, Python or JavaScript), implementation, debugging, testing, system design, ownership',
+  ai: 'LLMs, RAG, agents and tools, evaluation, AI safety, cost and latency, AI system design',
+  fde: 'Practical coding, auth & integrations, customer discovery, rollout, stakeholders',
 };
 
 type Format = 'drill' | 'round' | 'loop';
@@ -31,6 +28,7 @@ export default function Home() {
   const [suggesting, setSuggesting] = useState(false);
   const [rq, setRq] = useState<ReviewQueue | null>(null);
   const [role, setRole] = useState<Role>('backend');
+  const [customRole, setCustomRole] = useState<CustomRole | undefined>();
   const [format, setFormat] = useState<Format>('round');
   const [round, setRound] = useState<RoundType>('technical');
   const [mode, setMode] = useState<Mode>('mock');
@@ -42,36 +40,42 @@ export default function Home() {
   const [err, setErr] = useState('');
   const [loops, setLoops] = useState<Loop[]>([]);
   const [active, setActive] = useState<SessionSummary[]>([]);
+  const [dueNotes, setDueNotes] = useState<NoteFolderSummary[]>([]);
   const [pn, setPn] = useState<PracticeNext | null>(null);
 
   useEffect(() => {
     if (settings) {
       if (settings.role) setRole(settings.role);
+      setCustomRole(settings.customRole);
       setJd(settings.jd || '');
       setDate(settings.interviewDate || '');
       setProfileId(settings.profileId || 'general');
       setCompany(settings.company || '');
       setFresh(!!settings.freshQuestions);
     }
-  }, [settings?.role, settings?.jd, settings?.interviewDate, settings?.profileId, settings?.company, settings?.freshQuestions]);
+  }, [settings?.role, settings?.customRole?.title, settings?.jd, settings?.interviewDate, settings?.profileId, settings?.company, settings?.freshQuestions]);
   useEffect(() => {
     api.profiles().then(setProfiles);
   }, []);
 
   useEffect(() => {
     api.defaultLoop(role).then(setLoopRounds);
-    if (!ROUNDS_FOR[role].includes(round)) setRound('technical');
-  }, [role]);
+    if (!ROLE_ROUNDS[role].includes(round)) setRound('technical');
+    if (!ROLE_ROUNDS[role].includes(addRound)) setAddRound('coding');
+  }, [role, settings?.customRole?.title, settings?.customRole?.level]);
 
   const load = () => {
     api.loops().then(setLoops);
     api.sessions().then((s) => setActive(s.filter((x) => x.status === 'active')));
     api.practiceNext().then(setPn).catch(() => {});
     api.reviewQueue().then(setRq).catch(() => {});
+    api.noteFolders().then((f) => setDueNotes(f.filter((x) => x.due > 0))).catch(() => {});
   };
   useEffect(load, []);
 
-  const context = { role, jd, interviewDate: date, profileId, company, freshQuestions: fresh };
+  const noRole = role === 'custom' && !customRole?.title.trim();
+  const written = role === 'custom' && format !== 'loop' && ['technical', 'system_design', 'project'].includes(round);
+  const context = { role, ...(role === 'custom' ? { customRole } : {}), jd, interviewDate: date, profileId, company, freshQuestions: fresh };
   const aiOn = ai?.active === 'ai';
   const freshApplies = aiOn && fresh && (format === 'loop' || GENERATABLE.includes(round));
   const extras = { profileId, company: company.trim() || undefined, fresh: aiOn && fresh };
@@ -80,6 +84,7 @@ export default function Home() {
     setSuggesting(true);
     setErr('');
     try {
+      await api.saveSettings(context);
       const sg = await api.suggestLoop(role, jd);
       setSuggestion(sg);
       setLoopRounds(sg.rounds);
@@ -143,7 +148,7 @@ export default function Home() {
     <div className="page stack">
       {(activeLoops.length > 0 || active.filter((a) => !a.loopId).length > 0) && (
         <div className="card">
-          <h2>Resume</h2>
+          <h2>Continue where you left off</h2>
           <div className="stack">
             {activeLoops.map((l) => (
               <LoopRow key={l.id} loop={l} onChange={load} />
@@ -153,10 +158,10 @@ export default function Home() {
               .map((a) => (
                 <div className="row" key={a.id}>
                   <span className="badge accent">{ROUND_LABELS[a.round]}</span>
-                  <span>{ROLE_LABELS[a.role]}</span>
+                  <span>{roleLabel(a)}</span>
                   <small>{a.format === 'drill' ? '15-min drill' : 'full round'} · {a.mode} · started {new Date(a.startedAt).toLocaleString()}</small>
                   <span className="spacer" />
-                  <button className="small primary" onClick={() => go(`/session/${a.id}`)}>Resume</button>
+                  <button className="small primary" onClick={() => go(`/session/${a.id}`)}>Continue</button>
                   <button className="small ghost danger" onClick={() => api.deleteSession(a.id).then(load)}>Discard</button>
                 </div>
               ))}
@@ -178,7 +183,7 @@ export default function Home() {
             )}
             {pn && (
               <small>
-                {pn.action === 'retest' ? 'Fresh-question retest (mock, no hints)' : pn.action === 'drill' ? '15-min coaching drill on a fresh question' : '15-min drill'} · {ROLE_LABELS[pn.role]} · {ROUND_LABELS[pn.round]}
+                {pn.action === 'retest' ? 'Fresh-question retest (mock, no hints)' : pn.action === 'drill' ? '15-min coaching drill on a fresh question' : '15-min drill'} · {roleLabel(pn)} · {ROUND_LABELS[pn.round]}
               </small>
             )}
           </div>
@@ -188,18 +193,29 @@ export default function Home() {
         </div>
       </div>
 
+      {dueNotes.map((f) => (
+        <a key={f.id} className="card row due-notes" href={`#/notes/${f.id}/quiz`}>
+          <span><strong>{f.due} {f.due === 1 ? 'term' : 'terms'} to review</strong> <span className="muted">from {f.name}</span></span>
+          <span className="spacer" />
+          <span>Open quiz →</span>
+        </a>
+      ))}
+
       <div className="card">
         <h2>Start a practice session</h2>
         <div className="field">
           <label>Role</label>
-          <div className="choice">
+          <div className="choice roles">
             {ROLES.map((r) => (
-              <button key={r.id} className={role === r.id ? 'on' : ''} onClick={() => setRole(r.id)}>
-                <strong>{ROLE_LABELS[r.id]}</strong>
-                <small className="muted">{r.blurb}</small>
+              <button key={r} className={role === r ? 'on' : ''} aria-pressed={role === r} onClick={() => setRole(r)}>
+                <strong>{r === 'custom' && customRole?.title ? customRole.title : ROLE_LABELS[r]}</strong>
+                <small className="muted">
+                  {r !== 'custom' ? BLURBS[r] : customRole?.title ? `${LEVEL_LABELS[customRole.level].split(' (')[0]}${customRole.skills.length ? ` · ${customRole.skills.slice(0, 6).join(', ')}` : ''}` : 'Any other job: taken from your resume, or typed in'}
+                </small>
               </button>
             ))}
           </div>
+          {role === 'custom' && <CustomRoleEditor value={customRole} onChange={setCustomRole} />}
         </div>
 
         <div className="grid2">
@@ -258,7 +274,7 @@ export default function Home() {
           <div className="field">
             <label>Round</label>
             <div className="seg">
-              {ROUNDS_FOR[role].map((r) => (
+              {ROLE_ROUNDS[role].map((r) => (
                 <button key={r} className={round === r ? 'on' : ''} onClick={() => setRound(r)}>{ROUND_LABELS[r]}</button>
               ))}
             </div>
@@ -278,7 +294,7 @@ export default function Home() {
               ))}
               <div className="row">
                 <select value={addRound} onChange={(e) => setAddRound(e.target.value as RoundType)} style={{ width: 'auto' }}>
-                  {ROUNDS_FOR[role].map((r) => <option key={r} value={r}>{ROUND_LABELS[r]}</option>)}
+                  {ROLE_ROUNDS[role].map((r) => <option key={r} value={r}>{ROUND_LABELS[r]}</option>)}
                 </select>
                 <button className="small" onClick={() => setLoopRounds([...loopRounds, addRound])}>Add round</button>
               </div>
@@ -300,7 +316,7 @@ export default function Home() {
             <div className="field" style={{ alignSelf: 'end' }}>
               <div className="row">
                 <button onClick={saveContext}>Save as my target interview</button>
-                <button onClick={suggest} disabled={suggesting || jd.trim().length < 40} title="Plan the rounds this company most likely runs">
+                <button onClick={suggest} disabled={suggesting || noRole || jd.trim().length < 40} title="Plan the rounds this company most likely runs">
                   {suggesting ? 'Reading the JD…' : 'Build a loop from this JD'}
                 </button>
               </div>
@@ -316,8 +332,8 @@ export default function Home() {
         </details>
 
         {err && <div className="notice bad" style={{ marginBottom: 8 }}>{err}</div>}
-        <button className="primary" disabled={busy || (format === 'loop' && !loopRounds.length)} onClick={start}>
-          {busy ? (freshApplies ? 'Finding fresh questions… (up to 2 min)' : 'Starting…') : format === 'loop' ? 'Start interview loop' : 'Start'}
+        <button className="primary" disabled={busy || noRole || (format === 'loop' && !loopRounds.length)} onClick={start}>
+          {busy ? (freshApplies ? 'Finding fresh questions… (up to 2 min)' : written && aiOn ? 'Writing questions for your role… (up to a minute)' : 'Starting…') : format === 'loop' ? 'Start interview loop' : 'Start'}
         </button>
       </div>
     </div>
@@ -341,7 +357,7 @@ function LoopRow({ loop, onChange }: { loop: Loop; onChange: () => void }) {
   return (
     <div className="card" style={{ boxShadow: 'none' }}>
       <div className="row" style={{ marginBottom: 8 }}>
-        <strong>Interview loop — {ROLE_LABELS[loop.role]}</strong>
+        <strong>Interview loop — {roleLabel(loop)}</strong>
         <span className="badge">{loop.mode}</span>
         {loop.interviewDate && <span className="badge info">Interview {loop.interviewDate}</span>}
         <span className="spacer" />
@@ -354,7 +370,7 @@ function LoopRow({ loop, onChange }: { loop: Loop; onChange: () => void }) {
             go(`/session/${v.session.id}`);
           }}
         >
-          {next >= 0 && loop.rounds[next].status === 'in_progress' ? 'Resume' : 'Start'} round {next + 1}: {next >= 0 ? ROUND_LABELS[loop.rounds[next].round] : ''}
+          {next >= 0 && loop.rounds[next].status === 'in_progress' ? 'Continue' : 'Start'} round {next + 1}: {next >= 0 ? ROUND_LABELS[loop.rounds[next].round] : ''}
         </button>
         <button className="small ghost danger" onClick={() => api.deleteLoop(loop.id).then(onChange)}>Delete</button>
       </div>

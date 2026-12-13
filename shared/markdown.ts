@@ -14,7 +14,11 @@ export function inline(s: string): Inline[] {
   return s
     .split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)
     .filter(Boolean)
-    .map((t) => (/^`[^`]+`$/.test(t) ? { text: t.slice(1, -1), code: true } : /^\*\*[^*]+\*\*$/.test(t) ? { text: t.slice(2, -2), bold: true } : { text: t }));
+    .flatMap((t): Inline[] => {
+      if (/^`[^`]+`$/.test(t)) return [{ text: t.slice(1, -1), code: true }];
+      if (/^\*\*[^*]+\*\*$/.test(t)) return inline(t.slice(2, -2)).map((r) => ({ ...r, bold: true })); // bold text can contain code
+      return [{ text: t }];
+    });
 }
 
 export function parseMarkdown(src: string): Block[] {

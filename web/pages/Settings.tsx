@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type GeneratedQuestion } from '../api';
 import AiProviderSettings from '../components/AiProviderSettings';
 import type { Language, Role, RoundType } from '../../shared/types';
-import { LANGUAGE_LABELS, ROLE_LABELS, ROUND_LABELS } from '../../shared/types';
+import { LANGUAGE_LABELS, ROLE_LABELS, ROLE_ROUNDS, ROLES, ROUND_LABELS, roleLabel } from '../../shared/types';
 
 const GEN_ROUNDS: RoundType[] = ['technical', 'system_design', 'coding', 'behavioral', 'project', 'recruiter'];
 import { useApp } from '../main';
@@ -78,11 +78,11 @@ export default function SettingsPage() {
 
         <div className="section-title">Add questions to the bank now</div>
         <div className="row">
-          <select aria-label="Role" value={gRole} onChange={(e) => setGRole(e.target.value as Role)} style={{ width: 'auto' }}>
-            {(Object.keys(ROLE_LABELS) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+          <select aria-label="Role" value={gRole} onChange={(e) => { const r = e.target.value as Role; setGRole(r); if (!ROLE_ROUNDS[r].includes(gRound)) setGRound('technical'); }} style={{ width: 'auto' }}>
+            {ROLES.filter((r) => r !== 'custom' || settings.customRole).map((r) => <option key={r} value={r}>{roleLabel({ role: r, customRole: settings.customRole })}</option>)}
           </select>
           <select aria-label="Round" value={gRound} onChange={(e) => setGRound(e.target.value as RoundType)} style={{ width: 'auto' }}>
-            {GEN_ROUNDS.map((r) => <option key={r} value={r}>{ROUND_LABELS[r]}</option>)}
+            {GEN_ROUNDS.filter((r) => ROLE_ROUNDS[gRole].includes(r)).map((r) => <option key={r} value={r}>{ROUND_LABELS[r]}</option>)}
           </select>
           <select aria-label="How many" value={gCount} onChange={(e) => setGCount(Number(e.target.value))} style={{ width: 'auto' }}>
             {(gRound === 'coding' ? [1, 2] : [1, 3, 5]).map((n) => <option key={n} value={n}>{n}</option>)}
@@ -104,7 +104,7 @@ export default function SettingsPage() {
               <tbody>
                 {bank.map((q) => (
                   <tr key={q.id}>
-                    <td>{ROUND_LABELS[q.round]}<div><small className="muted">{q.roles.map((r) => ROLE_LABELS[r]).join(', ')}</small></div></td>
+                    <td>{ROUND_LABELS[q.round]}<div><small className="muted">{q.generated?.roleTitle || q.roles.map((r) => ROLE_LABELS[r]).join(', ')}</small></div></td>
                     <td>{q.prompt}</td>
                     <td>
                       <small>{q.generated?.company && <strong>{q.generated.company} · </strong>}{q.generated?.basis}</small>

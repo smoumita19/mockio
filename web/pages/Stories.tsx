@@ -87,7 +87,7 @@ export default function Stories() {
         <small className="muted">Tag stories with competencies. Red means no story yet — interviewers will ask.</small>
       </div>
 
-      <div className="grid2" style={{ gridTemplateColumns: 'minmax(220px, 320px) 1fr' }}>
+      <div className="story-layout">
         <div className="card stack" style={{ gap: '0.4rem' }}>
           {stories.map((s) => {
             const gaps = FIELDS.filter(([k]) => unfilled(String(s[k] || ''))).length;

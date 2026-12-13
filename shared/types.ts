@@ -1,6 +1,6 @@
 // Types shared by the server and the web client.
 
-export type Role = 'backend' | 'sde2' | 'fde';
+export type Role = 'fresher' | 'backend' | 'sde2' | 'ai' | 'fde' | 'custom';
 export type RoundType =
   | 'recruiter'
   | 'coding'
@@ -22,9 +22,41 @@ export const LANGUAGE_LABELS: Record<Language, string> = {
 };
 
 export const ROLE_LABELS: Record<Role, string> = {
+  fresher: 'Fresher / Entry level',
   backend: 'Senior Java Backend Engineer',
   sde2: 'Software Engineer / SDE II',
+  ai: 'AI Engineer',
   fde: 'Forward Deployed Engineer',
+  custom: 'My role',
+};
+export const ROLES = Object.keys(ROLE_LABELS) as Role[];
+
+export type Level = 'fresher' | 'junior' | 'mid' | 'senior';
+export const LEVEL_LABELS: Record<Level, string> = {
+  fresher: 'Fresher (no full-time experience)',
+  junior: 'Junior (up to 2 years)',
+  mid: 'Mid-level (3 to 5 years)',
+  senior: 'Senior (6 years or more)',
+};
+
+/** A role the user describes, or that is suggested from their resume. */
+export interface CustomRole {
+  title: string;
+  level: Level;
+  skills: string[];
+}
+
+/** Name of a role; a custom role is called by its own title. */
+export const roleLabel = (x: { role: Role; customRole?: CustomRole }) => (x.role === 'custom' && x.customRole?.title) || ROLE_LABELS[x.role];
+
+/** Rounds offered for each role, in a sensible order. */
+export const ROLE_ROUNDS: Record<Role, RoundType[]> = {
+  fresher: ['recruiter', 'coding', 'technical', 'project', 'behavioral'],
+  backend: ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'],
+  sde2: ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'],
+  ai: ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'],
+  fde: ['recruiter', 'coding', 'technical', 'customer', 'system_design', 'project', 'behavioral'],
+  custom: ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'],
 };
 
 export const ROUND_LABELS: Record<RoundType, string> = {
@@ -239,6 +271,8 @@ export interface Feedback {
 export interface Session {
   id: string;
   role: Role;
+  /** The custom role as it was when the session started. */
+  customRole?: CustomRole;
   round: RoundType;
   format: Format;
   mode: Mode;
@@ -283,6 +317,7 @@ export interface LoopRound {
 export interface Loop {
   id: string;
   role: Role;
+  customRole?: CustomRole;
   mode: Mode;
   profileId?: string;
   company?: string;
@@ -308,6 +343,7 @@ export interface VerifiedAttempt {
 export interface ProgressItem {
   id: string;
   role: Role;
+  customRole?: CustomRole;
   round: RoundType;
   skill: string;
   skillLabel: string;
@@ -370,6 +406,7 @@ export interface Settings {
   jd?: string;
   interviewDate?: string;
   role?: Role;
+  customRole?: CustomRole;
   profileId?: string;
   company?: string;
   freshQuestions?: boolean;
@@ -404,6 +441,8 @@ export interface Profile {
 /** Where an AI-written question came from. */
 export interface GeneratedMeta {
   at: number;
+  /** Title of the custom role this was written for. */
+  roleTitle?: string;
   by: 'web' | 'jd' | 'ai' | 'custom';
   company?: string;
   profileId?: string;
@@ -481,6 +520,7 @@ export interface NoteTerm {
   /** Still below the quality bar after one rewrite; the reader should check it. */
   needsReview?: boolean;
   edited?: boolean;
+  quiz?: TermQuiz;
 }
 
 /**
@@ -532,6 +572,8 @@ export interface NoteDoc {
   sectionCount: number;
   sectionsDone: number[];
   terms: NoteTerm[];
+  /** Quiz history by term while the notes are being rewritten. */
+  quizBefore?: Record<string, TermQuiz>;
   createdAt: number;
   updatedAt: number;
 }
@@ -562,4 +604,63 @@ export interface Resume {
   entries: ResumeEntry[];
   education: string[];
   updatedAt: number;
+}
+
+/** Quiz history of one term. Only terms missed at least once are scheduled for review. */
+export interface TermQuiz {
+  askedAt: number;
+  /** Spaced-repetition box and next review, set after a miss and removed after the last box is passed. */
+  box?: number;
+  dueAt?: number;
+}
+
+export type QuizVerdict = 'right' | 'partly' | 'wrong';
+
+export interface QuizResult {
+  verdict: QuizVerdict;
+  /** Chosen option, for multiple choice. */
+  choice?: number;
+  text?: string;
+  skipped?: boolean;
+  /** What was good or missing in a written answer. */
+  feedback?: string;
+}
+
+export interface QuizQuestion {
+  id: string;
+  docId: string;
+  termId: string;
+  term: string;
+  fileName: string;
+  pages: number[];
+  type: 'choice' | 'short';
+  prompt: string;
+  options?: string[];
+  result?: QuizResult;
+  /** The next three are sent to the browser only once the question is answered. */
+  correct?: number;
+  answer?: string;
+  explanation?: string;
+}
+
+export interface Quiz {
+  id: string;
+  folderId: string;
+  /** Set when the quiz covers one PDF only. */
+  docId?: string;
+  review?: boolean;
+  questions: QuizQuestion[];
+  createdAt: number;
+  finishedAt?: number;
+}
+
+export interface QuizOverview {
+  /** Terms that can be asked about, duplicates across PDFs counted once. */
+  terms: number;
+  due: number;
+  /** Terms waiting for a later review, and when the next one is due. */
+  scheduled: number;
+  nextDueAt?: number;
+  current: Quiz | null;
+  history: { id: string; at: number; right: number; partly: number; answered: number }[];
 }

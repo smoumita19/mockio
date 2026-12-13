@@ -82,15 +82,44 @@ export async function callClaude(system: string, prompt: string, model: string, 
   return extractJson(String(envelope.result ?? ''));
 }
 
+/** The model answered, but not with usable JSON. Asking again usually helps. */
+export class BadJsonError extends Error {}
+
+/** Index just after the object that starts at `start`, or -1 if it never closes. */
+function objectEnd(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === '{' || c === '[') depth++;
+    else if ((c === '}' || c === ']') && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/** Parse the first object in the text. Models sometimes close it too early and carry on, or add text or a stray brace after it. */
+function firstObject(text: string): any {
+  let body = text.slice(Math.max(0, text.indexOf('{')));
+  for (let tries = 0; tries < 4; tries++) {
+    const end = objectEnd(body, 0);
+    if (end < 0) break;
+    if (!/^\s*,\s*"/.test(body.slice(end))) return JSON.parse(body.slice(0, end));
+    body = body.slice(0, end - 1) + body.slice(end); // closed too early: drop that brace and read on
+  }
+  throw new Error('The object never closes');
+}
+
 export function extractJson(text: string): any {
   // The reply itself may contain ``` blocks (code in an answer), so try the outermost braces first.
-  try {
-    return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
-  } catch {}
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const body = fenced ? fenced[1] : text;
-  const start = body.indexOf('{');
-  const end = body.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('No JSON in model reply: ' + text.slice(0, 200));
-  return JSON.parse(body.slice(start, end + 1));
+  for (const read of [() => JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)), () => firstObject(text), () => firstObject(fenced ? fenced[1] : '')]) {
+    try {
+      return read();
+    } catch {}
+  }
+  throw new BadJsonError(`The AI's reply could not be read: ${text.slice(0, 200)}`);
 }

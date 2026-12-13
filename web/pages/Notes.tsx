@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, go, type NoteFolderSummary } from '../api';
 import NoteChatPanel from '../components/NoteChat';
+import QuizPanel from '../components/Quiz';
 import { useApp } from '../main';
 import type { NoteDoc, NoteFolder, NoteTerm } from '../../shared/types';
 
@@ -8,7 +9,7 @@ const MAX_MB = 100;
 const BUSY = ['queued', 'reading', 'writing'];
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
-type Tab = 'notes' | 'ask';
+type Tab = 'notes' | 'ask' | 'quiz';
 
 export default function Notes({ folderId, tab }: { folderId?: string; tab: Tab }) {
   return folderId ? <Folder id={folderId} tab={tab} /> : <Folders />;
@@ -36,7 +37,7 @@ function Folders() {
     <div className="page stack">
       <div>
         <h1>Notes</h1>
-        <p className="muted">Put related PDFs in a folder. Mockio turns them into interview notes and one Excel file per folder.</p>
+        <p className="muted">Put related PDFs in a folder. Mockio turns them into interview notes you can ask about, quiz yourself on, and download.</p>
       </div>
       <form className="card" onSubmit={create}>
         <label htmlFor="nf-name">New folder</label>
@@ -52,6 +53,7 @@ function Folders() {
           <a key={f.id} className="card" href={`#/notes/${f.id}`}>
             <strong>{f.name}</strong>
             <span className="muted">{plural(f.docs, 'PDF')} · {plural(f.terms, 'term')}</span>
+            {f.due > 0 && <span className="badge warn">{f.due} to review</span>}
             {f.busy && <span className="badge info">working</span>}
           </a>
         ))}
@@ -166,8 +168,9 @@ function Folder({ id, tab }: { id: string; tab: Tab }) {
       <div className="tabs" style={{ marginBottom: 0 }}>
         <button className={tab === 'notes' ? 'on' : ''} aria-current={tab === 'notes' ? 'page' : undefined} onClick={() => go(`/notes/${id}`)}>Notes</button>
         <button className={tab === 'ask' ? 'on' : ''} aria-current={tab === 'ask' ? 'page' : undefined} onClick={() => go(`/notes/${id}/ask`)}>Ask</button>
+        <button className={tab === 'quiz' ? 'on' : ''} aria-current={tab === 'quiz' ? 'page' : undefined} onClick={() => go(`/notes/${id}/quiz`)}>Quiz</button>
       </div>
-      {tab === 'ask' ? <NoteChatPanel folderId={id} docs={docs} /> : <>
+      {tab === 'ask' ? <NoteChatPanel folderId={id} docs={docs} /> : tab === 'quiz' ? <QuizPanel key={`${id}-${total > 0}`} folderId={id} docs={docs} /> : <>
 
       <label
         className={`dropzone ${dragging ? 'on' : ''}`}

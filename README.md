@@ -1,6 +1,6 @@
 # Mockio
 
-A personal, voice-first mock interview simulator for Senior Java Backend, SDE II and Forward Deployed Engineer roles. It runs locally as a single-user web app.
+A personal, voice-first mock interview simulator for software and other jobs. It runs locally as a single-user web app.
 
 ## Setup
 
@@ -111,11 +111,21 @@ Interviews use the profile only after you save it. The interviewer then asks abo
 - **Privacy:** the PDF is not kept. The saved profile is part of each interview prompt, and it is included in **Export JSON**.
 - **Accuracy:** anything the AI returns that does not match your resume text is marked for you to check.
 
-### Notes from your PDFs, with chat, Excel and PDF downloads
+### Roles
+
+Pick a role on the Practice page:
+
+- **Fresher / Entry level:** programming basics, OOP, data structures, SQL and web basics, easy coding problems, and college projects. Grading expects a beginner, not production experience.
+- **Senior Java Backend**, **SDE II**, **AI Engineer** and **Forward Deployed Engineer**, each with its own questions and rounds.
+- **My role:** any other job. Type the title, level and main skills, or fill them in from your resume. The AI writes the technical, project and system design questions for it, so those rounds take a little longer to start. Without an AI provider, general questions are used.
+
+### Notes from your PDFs, with chat, quiz, Excel and PDF downloads
 
 Open **Notes**, create a folder (for example "AI Infusion") and add PDFs to it. Mockio reads each one and writes interview notes: every term gets a definition, an example, a likely question and a full-sentence answer, with links to its pages in the PDF. You can search, edit and delete terms.
 
 **Ask** (the second tab in a folder) is a chat about that folder. Answers link to the PDF pages they used and say when something is not in your PDFs and comes from the model's general knowledge. It understands follow-up questions, and can quiz you and grade your answers. The conversation is saved until you clear it, and you can download it as a PDF.
+
+**Quiz** (the third tab) asks 5, 10 or 20 questions from the whole folder or one PDF, part multiple choice and part short written answers that the AI grades. After each answer you see an explanation and a link to the page. Terms you miss come back for review after 1, 3, 7, 14, 30 and 60 days, or sooner if you set an interview date, and the Practice page tells you when some are due. Without an AI provider, the quiz is multiple choice made from your notes.
 
 **Download PDF** saves the folder's notes as a document to read or print.
 
@@ -124,7 +134,7 @@ Open **Notes**, create a folder (for example "AI Infusion") and add PDFs to it. 
 **Rewrite notes** on a PDF writes its notes again. Terms you edited are kept.
 
 - **Scans:** pages without readable text go through text recognition on your computer (English only). Pages that were hard to read are listed so you can check them. Handwriting usually does not work.
-- **Privacy:** the PDF stays on your computer, but its text is sent to your AI provider, both for notes and for chat answers. For confidential files, choose a local provider such as Ollama or LM Studio.
+- **Privacy:** the PDF stays on your computer, but its text is sent to your AI provider, for notes, chat answers and quizzes. For confidential files, choose a local provider such as Ollama or LM Studio.
 - **Long PDFs** are written section by section, and each section is at least one AI call. You can pause at any time. If a rate limit stops the work, press **Resume** later; finished sections are kept.
 - **Accuracy:** examples the AI added are marked "AI-added". Answers that still look too short or incomplete after one rewrite are marked "check this" in the app and shaded amber in Excel.
 
@@ -142,7 +152,7 @@ Whisper is used only for the verbatim text and filler words. Timing comes from t
 
 ### Data
 
-Everything is saved in `data/db.json`: sessions, loops, progress, stories, notes, your profile and settings. Use **Settings → Export JSON** to back it up. Uploaded PDFs are in `data/notes/` and recordings in `data/audio/`; the JSON backup does not include those files. The app listens only on 127.0.0.1.
+Everything is saved in `data/db.json`: sessions, loops, progress, stories, notes, quizzes, your profile and settings. Use **Settings → Export JSON** to back it up. Uploaded PDFs are in `data/notes/` and recordings in `data/audio/`; the JSON backup does not include those files. The app listens only on 127.0.0.1.
 
 ## Verification
 
@@ -164,7 +174,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit together
 - `server/engine/trends.ts`: per-session scores, delivery metrics and skill hit rates over time
 - `server/engine/resume.ts`: resume reading and the background given to interviews
 - `server/engine/notes.ts`, `server/pdf.ts`: PDF notes and text recognition
-- `server/engine/notesChat.ts`: chat about a notes folder
+- `server/engine/notesChat.ts`, `server/engine/quiz.ts`: chat and quizzes about a notes folder
+- `server/engine/roles.ts`: the custom role, and the level that questions and grading aim at
 - `server/excel.ts`, `server/notesPdf.ts`: Excel and PDF downloads
 - `server/codeRunner.ts`: runs Java, Python and JavaScript solutions against the tests (local toolchains, timeouts)
 - `web/`: React UI (Practice, Interview room, Review, My Progress, Notes, My profile, Story bank, Settings)

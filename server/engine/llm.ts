@@ -3,7 +3,7 @@
 // their demo fallbacks, so a provider error never breaks an interview.
 import type { AiStatus, ProviderId, Settings } from '../../shared/types.js';
 import { apiKey, getSettings } from '../settings.js';
-import { callClaude, extractJson, findClaudeBinary } from './claude.js';
+import { BadJsonError, callClaude, extractJson, findClaudeBinary } from './claude.js';
 import { anthropicCall, describeAnthropicError, ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_MODELS } from './providers/anthropic.js';
 import { geminiCall, geminiModels, GEMINI_DEFAULT_MODEL } from './providers/gemini.js';
 import { openaiCall, openaiModels } from './providers/openai.js';
@@ -69,10 +69,20 @@ export function webSearchAvailable(s = getSettings()): boolean {
 }
 
 /**
- * Ask the configured model and parse its JSON reply.
+ * Ask the configured model and parse its JSON reply. An unreadable reply is asked for once more.
  * `cliModel` is the CLI model alias (sonnet/haiku/opus); other providers use their own setting.
  */
 export async function callModel(system: string, prompt: string, cliModel: string, timeoutMs = 90000, opts: CallOpts = {}): Promise<any> {
+  try {
+    return await callOnce(system, prompt, cliModel, timeoutMs, opts);
+  } catch (e) {
+    if (!(e instanceof BadJsonError)) throw e;
+    console.warn('[ai] asking again:', e.message);
+    return callOnce(system, prompt, cliModel, timeoutMs, opts);
+  }
+}
+
+async function callOnce(system: string, prompt: string, cliModel: string, timeoutMs: number, opts: CallOpts): Promise<any> {
   const s = getSettings();
   const provider = s.provider || 'claude-cli';
   const web = !!opts.web && WEB[provider];

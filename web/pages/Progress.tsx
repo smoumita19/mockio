@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, go, type PracticeNext, type ProgressView, type SessionSummary } from '../api';
 import type { Role, RoundType, SelfStatus, Trends } from '../../shared/types';
 import TrendsPanel from '../components/Trends';
-import { ROLE_LABELS, ROUND_LABELS, STATUS_LABELS } from '../../shared/types';
+import { roleLabel, ROLE_LABELS, ROUND_LABELS, STATUS_LABELS } from '../../shared/types';
 
 const STATUSES: SelfStatus[] = ['needs_work', 'practicing', 'ready_for_retest', 'passed'];
 const statusClass: Record<SelfStatus, string> = { needs_work: 'bad', practicing: 'warn', ready_for_retest: 'info', passed: 'good' };
@@ -118,7 +118,7 @@ export default function Progress({ tab = 'review' }: { tab?: 'review' | 'trends'
             {shownSessions.map((s) => (
               <tr key={s.id}>
                 <td>{new Date(s.startedAt).toLocaleDateString()} <small className="muted">{new Date(s.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small></td>
-                <td>{ROLE_LABELS[s.role]}</td>
+                <td>{roleLabel(s)}</td>
                 <td>{ROUND_LABELS[s.round]}</td>
                 <td>
                   {s.isRetest ? <span className="badge warn">retest</span> : s.format === 'drill' ? <span className="badge">drill</span> : <span className="badge">round</span>}{' '}
@@ -156,7 +156,7 @@ function Item({ p, busy, onChange, onStart }: { p: ProgressView; busy: boolean; 
     <div className="card">
       <div className="item-head">
         <h3 style={{ margin: 0 }}>{p.skillLabel}</h3>
-        <span className="badge">{ROLE_LABELS[p.role]}</span>
+        <span className="badge">{roleLabel(p)}</span>
         <span className="badge">{ROUND_LABELS[p.round]}</span>
         {p.due ? (
           <span className="badge warn">{p.recheckDue ? 'Re-check due' : 'Due for review'}</span>

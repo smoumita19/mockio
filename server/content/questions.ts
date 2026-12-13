@@ -2,6 +2,7 @@
 // specific evidence keywords. Every domain skill has 2+ questions so a
 // retest can always use a fresh question for the same skill.
 import type { GeneratedMeta, Role, RoundType } from '../../shared/types.js';
+import { ROLE_QUESTIONS } from './questionsByRole.js';
 
 export type SkillRef = string | [string, string[]];
 
@@ -23,7 +24,8 @@ export interface Question {
   retired?: boolean; // removed from the bank by the user; kept so old sessions still render
 }
 
-const ALL: Role[] = ['backend', 'sde2', 'fde'];
+const ALL: Role[] = ['backend', 'sde2', 'fde', 'ai'];
+const ENGINEERS: Role[] = ['backend', 'sde2', 'fde'];
 const BE_SDE: Role[] = ['backend', 'sde2'];
 
 export const QUESTIONS: Question[] = [
@@ -89,6 +91,13 @@ export const QUESTIONS: Question[] = [
     ['code-lru', ALL, 3, ['linked list', 'hash map', 'linkedhashmap', 'doubly', 'map']],
     ['code-rate-limiter', ['fde', 'backend'], 2, ['sliding window', 'queue', 'deque', 'timestamp', 'window', 'map']],
     ['code-log-errors', ['fde'], 1, ['parse', 'split', 'map', 'count', 'malformed', 'skip']],
+    ['code-two-sum', ['fresher'], 1, ['hash', 'map', 'complement', 'two pointer', 'nested loop']],
+    ['code-palindrome', ['fresher'], 1, ['two pointer', 'reverse', 'left', 'right']],
+    ['code-brackets', ['fresher'], 1, ['stack', 'push', 'pop', 'match']],
+    ['code-first-unique', ['fresher'], 1, ['count', 'map', 'frequency', 'two pass']],
+    ['code-second-largest', ['fresher'], 1, ['one pass', 'single pass', 'largest', 'sort']],
+    ['code-chunk-words', ['ai'], 2, ['window', 'step', 'overlap', 'slice']],
+    ['code-top-similar', ['ai'], 2, ['dot product', 'cosine', 'heap', 'sort', 'norm']],
   ] as [string, Role[], 1 | 2 | 3, string[]][]).map(([id, roles, difficulty, patternWords]) => ({
     id, roles, round: 'coding' as RoundType, difficulty, problemId: id,
     prompt: '', // filled from the coding problem
@@ -140,7 +149,7 @@ export const QUESTIONS: Question[] = [
     outline: 'Helps: WHERE customer_id = ? (optionally with created_at range) and ORDER BY created_at for one customer. Does not help: filtering only on created_at (not a leftmost prefix), very low-selectivity predicates. Costs: write amplification and storage. Covering index (INCLUDE) can avoid heap fetches.',
   },
   {
-    id: 'tech-idempotent-api', roles: ALL, round: 'technical', difficulty: 2,
+    id: 'tech-idempotent-api', roles: ENGINEERS, round: 'technical', difficulty: 2,
     prompt: 'Design the REST API for creating an order and paying for it. How do you handle a client that retries the POST after a timeout?',
     skills: [['api-design', ['idempotency key', 'idempotency-key', '201', '409', 'resource']], ['reliability', ['retry', 'duplicate']], 'tradeoffs'],
     nudge: 'The client does not know whether the first request succeeded. How can the server recognize the second one?',
@@ -154,7 +163,7 @@ export const QUESTIONS: Question[] = [
     outline: 'Prefer additive, backward-compatible changes (new optional fields, tolerant readers); version only for breaking changes (path or header — pick one and say why); deprecation policy with timelines and usage telemetry; consumer-driven contract tests in CI.',
   },
   {
-    id: 'tech-slow-dependency', roles: ALL, round: 'technical', difficulty: 2,
+    id: 'tech-slow-dependency', roles: ENGINEERS, round: 'technical', difficulty: 2,
     prompt: 'Your service calls a payments provider that is intermittently slow. How do you keep your own service healthy?',
     skills: [['reliability', ['timeout', 'retry', 'backoff', 'circuit breaker', 'bulkhead', 'fallback']], ['api-design', ['idempoten']], 'tradeoffs'],
     nudge: 'What happens to your threads while they wait on the slow call?',
@@ -168,14 +177,14 @@ export const QUESTIONS: Question[] = [
     outline: 'Dual write is unsafe. Transactional outbox: write the event row in the same DB transaction; a relay (poller or CDC like Debezium) publishes it; delivery is at-least-once, so consumers dedupe by event id. Trade-off: extra latency and moving parts vs no lost events.',
   },
   {
-    id: 'tech-memory-leak', roles: ALL, round: 'technical', difficulty: 2,
+    id: 'tech-memory-leak', roles: ENGINEERS, round: 'technical', difficulty: 2,
     prompt: 'Memory on a Spring Boot service climbs steadily until it runs out of memory every few days. How do you find the cause?',
     skills: [['debugging', ['heap dump', 'gc log', 'mat', 'histogram', 'jcmd', 'jmap']], ['java-concurrency', ['threadlocal', 'thread']], 'evidence'],
     nudge: 'Is it heap or something else? What artifact would show you which objects are piling up?',
     outline: 'Confirm heap vs non-heap from metrics; enable GC logs; take two heap dumps hours apart (or -XX:+HeapDumpOnOutOfMemoryError) and compare dominators in Eclipse MAT; usual suspects: unbounded caches/maps, ThreadLocals in pools, listeners not removed. Fix, then prove it with a flat memory graph.',
   },
   {
-    id: 'tech-p99', roles: ALL, round: 'technical', difficulty: 2,
+    id: 'tech-p99', roles: ENGINEERS, round: 'technical', difficulty: 2,
     prompt: 'After a deploy, p99 latency spiked but p50 looks fine. Walk me through how you would debug it.',
     skills: [['debugging', ['trace', 'tracing', 'gc', 'pool', 'compare', 'rollback']], ['reliability', ['timeout', 'retry']], 'evidence'],
     nudge: 'What kind of problem only hits a small fraction of requests?',
@@ -235,7 +244,7 @@ export const QUESTIONS: Question[] = [
     outline: 'OAuth client credentials (or managed identity / workload identity federation to avoid secrets); secrets in Key Vault, never in config; least-privilege scopes; rotation plan and expiry alerts; mTLS or private networking if required; log calls without logging tokens.',
   },
   {
-    id: 'fde-sftp-csv', roles: ['fde'], round: 'technical', difficulty: 2, tags: ['integration', 'etl'],
+    id: 'fde-sftp-csv', roles: ['fde', 'backend'], round: 'technical', difficulty: 2, tags: ['integration', 'etl'],
     prompt: 'You are integrating with a customer\'s legacy system that only drops a nightly CSV on an SFTP server. How would you build a reliable integration?',
     skills: [['integrations', ['schema', 'validation', 'idempoten', 'reconcil', 'partial', 'quarantine']], ['sd-operations', ['alert', 'monitor', 'missing file']], 'tradeoffs'],
     nudge: 'List what can go wrong with a file: missing, late, duplicated, malformed, half-written.',
@@ -249,7 +258,7 @@ export const QUESTIONS: Question[] = [
     outline: 'Verify signatures; ack fast and enqueue; dedupe by event id (unique constraint); handle ordering with per-entity version/sequence or timestamps — ignore stale updates, or fetch current state from their API; dead-letter poison events; reconcile periodically.',
   },
   {
-    id: 'fde-rag-design', roles: ['fde', 'backend', 'sde2'], round: 'technical', difficulty: 3, tags: ['ai', 'llm', 'rag', 'genai', 'openai'],
+    id: 'fde-rag-design', roles: ['fde', 'backend', 'sde2', 'ai'], round: 'technical', difficulty: 3, tags: ['ai', 'llm', 'rag', 'genai', 'openai'],
     prompt: 'A customer wants an assistant that answers questions over their internal documents. How would you design it, and how would you know it is good enough?',
     skills: [['applied-ai', ['retrieval', 'chunk', 'embedding', 'ai search', 'citation', 'eval', 'access control']], ['fde-success', ['eval set', 'accuracy', 'baseline']], 'tradeoffs'],
     nudge: 'Split it into: getting the right passages, generating a grounded answer, and measuring both.',
@@ -257,7 +266,7 @@ export const QUESTIONS: Question[] = [
     storyPrompt: true,
   },
   {
-    id: 'fde-llm-quality', roles: ['fde', 'backend', 'sde2'], round: 'technical', difficulty: 3, tags: ['ai', 'llm', 'genai', 'openai', 'agent'],
+    id: 'fde-llm-quality', roles: ['fde', 'backend', 'sde2', 'ai'], round: 'technical', difficulty: 3, tags: ['ai', 'llm', 'genai', 'openai', 'agent'],
     prompt: 'Your LLM feature looked great in the demo, but users now say about one in five answers is wrong. What do you do?',
     skills: [['applied-ai', ['failure analysis', 'retrieval', 'prompt', 'eval', 'grounding', 'guardrail']], 'evidence', ['debugging', ['sample', 'categor', 'logs']]],
     nudge: 'Before changing the prompt: how would you find out what kind of wrong they are?',
@@ -281,7 +290,7 @@ export const QUESTIONS: Question[] = [
     storyPrompt: true,
   },
   {
-    id: 'sd-notifications', roles: ALL, round: 'system_design', difficulty: 2,
+    id: 'sd-notifications', roles: ENGINEERS, round: 'system_design', difficulty: 2,
     prompt: 'Design a notification service that sends email, SMS and push notifications, for example assessment reminders for thousands of candidates.',
     skills: ['sd-requirements', ['sd-architecture', ['queue', 'provider', 'template', 'worker']], ['sd-data-model', ['preference', 'status', 'table']], ['sd-failure-modes', ['retry', 'duplicate', 'provider down']], ['sd-operations', ['delivery rate', 'bounce', 'alert']], 'tradeoffs'],
     nudge: 'Start from who triggers a notification and what has to be true before it is sent.',
@@ -336,7 +345,7 @@ export const QUESTIONS: Question[] = [
     storyPrompt: true,
   },
   {
-    id: 'proj-auth-roles', roles: ALL, round: 'project', difficulty: 2, tags: ['auth', 'security', 'sso'],
+    id: 'proj-auth-roles', roles: ENGINEERS, round: 'project', difficulty: 2, tags: ['auth', 'security', 'sso'],
     prompt: 'How did you implement login and role-based access in a system you worked on, and what did you get wrong the first time?',
     skills: ['ownership', ['decisions', ['roles', 'claims', 'groups', 'rbac']], ['auth', ['token', 'claims', 'roles']], 'reflection'],
     nudge: 'Explain how a role from the identity provider becomes a permission check in your code.',
@@ -394,6 +403,7 @@ export const QUESTIONS: Question[] = [
     nudge: 'Pick one specific situation. One sentence of context, then what you did.',
     outline: 'STAR in under 2.5 minutes: brief situation; your responsibility; 2–3 actions in the first person; the result you can substantiate; what you learned or would do differently.',
   })),
+  ...ROLE_QUESTIONS,
 ];
 
 // ───────────── Customer simulation (FDE) ─────────────

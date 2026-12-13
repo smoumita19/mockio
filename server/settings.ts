@@ -3,6 +3,7 @@
 // and from exports.
 import type { KeyedProvider, Settings } from '../shared/types.js';
 import { store } from './store.js';
+import { cleanCustomRole } from './engine/roles.js';
 
 export function getSettings(): Settings {
   const s = store.get<Settings>('settings', 'main');
@@ -74,6 +75,7 @@ export function saveSettings(patch: Partial<Settings>): Settings {
       else delete apiKeys[slot];
     }
   }
+  if ('customRole' in rest) rest.customRole = cleanCustomRole(rest.customRole);
   const next: Settings = { ...cur, ...rest, providerModels: { ...(cur.providerModels || {}), ...(rest.providerModels || {}) }, apiKeys };
   store.put('settings', 'main', next);
   return next;

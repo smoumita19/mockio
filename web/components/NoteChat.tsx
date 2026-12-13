@@ -108,7 +108,7 @@ export default function NoteChatPanel({ folderId, docs }: { folderId: string; do
   );
 }
 
-const Runs = ({ runs }: { runs: Inline[] }) => <>{runs.map((r, i) => (r.code ? <code key={i}>{r.text}</code> : r.bold ? <strong key={i}>{r.text}</strong> : r.text))}</>;
+const Runs = ({ runs }: { runs: Inline[] }) => <>{runs.map((r, i) => (r.code ? <code key={i} style={r.bold ? { fontWeight: 700 } : undefined}>{r.text}</code> : r.bold ? <strong key={i}>{r.text}</strong> : r.text))}</>;
 
 function Answer({ m, docs }: { m: NoteChatMessage; docs: NoteDoc[] }) {
   return (

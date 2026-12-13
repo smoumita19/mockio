@@ -4,6 +4,7 @@
 // lines and a final RESULT line.
 import type { GeneratedMeta, Language } from '../../shared/types.js';
 import { store } from '../store.js';
+import { ROLE_PROBLEMS } from './codingByRole.js';
 
 export interface FnCase {
   name: string;
@@ -440,6 +441,8 @@ const MULTI: Record<string, { starters: NonNullable<CodingProblem['starters']>; 
   },
 };
 for (const p of CODING) if (MULTI[p.id]) Object.assign(p, MULTI[p.id]);
+
+CODING.push(...ROLE_PROBLEMS);
 
 export const CODING_MAP: Record<string, CodingProblem> = Object.fromEntries(CODING.map((p) => [p.id, p]));
 

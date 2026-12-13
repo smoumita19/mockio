@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useState } from 'react';
 import { api, go, type SessionView } from '../api';
+import CodeText from '../components/CodeText';
 import type { Loop, ProgressItem, QuestionResult, ScoreDim, Session } from '../../shared/types';
-import { LANGUAGE_LABELS, ROLE_LABELS, ROUND_LABELS } from '../../shared/types';
+import { LANGUAGE_LABELS, roleLabel, ROUND_LABELS } from '../../shared/types';
 import { RunOutput } from './Room';
 import { DESIGN_SECTIONS } from '../components/DesignPad';
 
@@ -10,7 +11,7 @@ function Dim({ name, d }: { name: string; d: ScoreDim }) {
     <div className="card" style={{ boxShadow: 'none' }}>
       <div className="row"><strong>{name}</strong><span className="spacer" /><span className="score">{d.score}<small className="muted">/4</small></span></div>
       <div className="dots">{'●'.repeat(d.score)}{'○'.repeat(4 - d.score)}</div>
-      <small>{d.why}</small>
+      <small><CodeText text={d.why} /></small>
     </div>
   );
 }
@@ -71,7 +72,7 @@ export default function Review({ id }: { id: string }) {
         <span className="badge">{s.mode}</span>
         <span className={`badge ${f.source === 'ai' ? 'good' : 'warn'}`}>{f.source === 'ai' ? 'Graded by Claude' : 'Demo grading (keyword rubric)'}</span>
         <span className="spacer" />
-        <small className="muted">{ROLE_LABELS[s.role]} · {new Date(s.startedAt).toLocaleString()}</small>
+        <small className="muted">{roleLabel(s)} · {new Date(s.startedAt).toLocaleString()}</small>
       </div>
 
       {f.partial && (
@@ -108,7 +109,7 @@ export default function Review({ id }: { id: string }) {
       )}
 
       <div className="card">
-        <p style={{ fontSize: '1.02rem' }}>{f.summary}</p>
+        <p style={{ fontSize: '1.02rem' }}><CodeText text={f.summary} /></p>
         <div className="scores">
           <Dim name="Technical accuracy" d={f.technical} />
           <Dim name="Reasoning" d={f.reasoning} />
@@ -146,7 +147,7 @@ export default function Review({ id }: { id: string }) {
         <div className="card next-actions">
           <h2>Next time, do this</h2>
           <ol>
-            {f.nextActions.map((a, i) => <li key={i}>{a}</li>)}
+            {f.nextActions.map((a, i) => <li key={i}><CodeText text={a} /></li>)}
           </ol>
         </div>
       )}
@@ -163,21 +164,21 @@ export default function Review({ id }: { id: string }) {
                 <div className="section-title">What you said</div>
                 <div className="quote">{imp.quote}</div>
                 <div className="section-title">What was missing</div>
-                <p style={{ margin: 0 }}>{imp.missing}</p>
+                <p style={{ margin: 0 }}><CodeText text={imp.missing} /></p>
                 {!!imp.steps?.length && (
                   <>
                     <div className="section-title">How to fix it</div>
-                    <ol className="steps">{imp.steps.map((st, j) => <li key={j}>{st}</li>)}</ol>
+                    <ol className="steps">{imp.steps.map((st, j) => <li key={j}><CodeText text={st} /></li>)}</ol>
                   </>
                 )}
                 {imp.example && (
                   <>
                     <div className="section-title">Say it like this</div>
-                    <div className="say-it">{imp.example}</div>
+                    <div className="say-it"><CodeText text={imp.example} /></div>
                   </>
                 )}
                 <div className="section-title">Practise it</div>
-                <p style={{ marginTop: 0 }}>{imp.drill}</p>
+                <p style={{ marginTop: 0 }}><CodeText text={imp.drill} /></p>
                 {s.plan.includes(imp.questionId) && (
                   <div className="row" style={{ marginBottom: 6 }}>
                     <button className="small primary" disabled={busy} onClick={() => retry(imp.questionId)}>Retry this question now</button>
@@ -205,21 +206,21 @@ export default function Review({ id }: { id: string }) {
               <p style={{ margin: 0, flex: 1 }}><strong>{qi + 1}. {q.prompt}</strong></p>
               <button className="small" disabled={busy} onClick={() => retry(q.questionId)}>Retry</button>
             </div>
-            {q.wentWell && <p className="went-well">✓ <strong>Went well:</strong> {q.wentWell}</p>}
+            {q.wentWell && <p className="went-well">✓ <strong>Went well:</strong> <CodeText text={q.wentWell} /></p>}
             <div className="section-title">Rubric</div>
             <ul className="points">
               {q.points.map((p, i) => (
                 <li key={i}>
                   <span className={p.met ? 'met' : 'miss'}>{p.met ? '✓' : '✗'}</span>
                   <span>{p.label}</span>
-                  <span className={p.met ? '' : 'muted'}>{p.met ? `“${p.evidence}”` : p.evidence}</span>
+                  <span className={p.met ? '' : 'muted'}><CodeText text={p.met ? `“${p.evidence}”` : p.evidence} /></span>
                 </li>
               ))}
             </ul>
             {q.modelAnswer && (
               <details className="model" open={qi === 0}>
                 <summary>{q.modelAnswerSource === 'outline' ? 'What a strong answer covers (reference outline)' : 'Model answer — how a strong candidate would say it'}</summary>
-                <div className="model-body">{q.modelAnswer}</div>
+                <div className="model-body"><CodeText text={q.modelAnswer} /></div>
               </details>
             )}
             {!!q.followupAnswers?.length && (
@@ -227,8 +228,8 @@ export default function Review({ id }: { id: string }) {
                 <summary>Model answers to the follow-ups you were asked ({q.followupAnswers.length})</summary>
                 {q.followupAnswers.map((fa, i) => (
                   <div key={i} className="model-body">
-                    <div className="muted" style={{ marginBottom: 4 }}>Interviewer: “{fa.question}”</div>
-                    {fa.answer}
+                    <div className="muted" style={{ marginBottom: 4 }}>Interviewer: “<CodeText text={fa.question} />”</div>
+                    <CodeText text={fa.answer} />
                   </div>
                 ))}
               </details>
@@ -320,7 +321,7 @@ export default function Review({ id }: { id: string }) {
             {s.turns.map((t) => (
               <div key={t.id}>
                 <small className="muted"><strong>{t.who === 'candidate' ? 'You' : t.who === 'coach' ? `Coach${t.hintKind ? ` (${t.hintKind})` : ''}` : t.persona || (t.who === 'system' ? 'System' : 'Interviewer')}</strong></small>
-                <div style={{ whiteSpace: 'pre-wrap' }}>{t.text}</div>
+                <div style={{ whiteSpace: 'pre-wrap' }}><CodeText text={t.text} /></div>
               </div>
             ))}
           </div>

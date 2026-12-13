@@ -1,5 +1,5 @@
 import type {
-  AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Resume, WhisperResult, WhisperStatus,
+  CustomRole, AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Quiz, QuizOverview, Resume, WhisperResult, WhisperStatus,
 } from '../shared/types';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -33,6 +33,7 @@ export interface SessionView {
 export interface SessionSummary {
   id: string;
   role: Role;
+  customRole?: CustomRole;
   round: RoundType;
   format: 'drill' | 'round';
   mode: 'mock' | 'coaching';
@@ -98,12 +99,13 @@ export interface PracticeNext {
   item?: ProgressItem;
   action: 'drill' | 'retest' | 'explore';
   role: Role;
+  customRole?: CustomRole;
   round: RoundType;
   skill?: string;
   reason: string;
 }
 
-export type NoteFolderSummary = NoteFolder & { docs: number; terms: number; busy: boolean };
+export type NoteFolderSummary = NoteFolder & { docs: number; terms: number; due: number; busy: boolean };
 
 /** A resume's text with contact details removed, before anything is sent to the AI. */
 export interface ResumeText {
@@ -183,6 +185,7 @@ export const api = {
   },
   extractResume: (fileName: string, text: string) => req<Resume>('POST', '/api/resume/extract', { fileName, text }),
   saveResume: (b: Pick<Resume, 'headline' | 'summary' | 'skills' | 'entries' | 'education'>) => req<Resume>('PUT', '/api/resume', b),
+  suggestRole: () => req<CustomRole>('POST', '/api/resume/suggest-role'),
   deleteResume: () => req('DELETE', '/api/resume'),
 
   noteFolders: () => req<NoteFolderSummary[]>('GET', '/api/notes/folders'),
@@ -201,6 +204,12 @@ export const api = {
   noteChat: (folderId: string) => req<NoteChat>('GET', `/api/notes/folders/${folderId}/chat`),
   askNotes: (folderId: string, text: string) => req<NoteChat>('POST', `/api/notes/folders/${folderId}/chat`, { text }),
   clearNoteChat: (folderId: string) => req<NoteChat>('DELETE', `/api/notes/folders/${folderId}/chat`),
+  quizOverview: (folderId: string) => req<QuizOverview>('GET', `/api/notes/folders/${folderId}/quiz`),
+  startQuiz: (folderId: string, b: { count?: number; docId?: string; review?: boolean; missedFrom?: string }) => req<Quiz>('POST', `/api/notes/folders/${folderId}/quiz`, b),
+  answerQuiz: (quizId: string, questionId: string, b: { choice?: number; text?: string; skip?: boolean }) =>
+    req<Quiz>('POST', `/api/quizzes/${quizId}/questions/${questionId}/answer`, b),
+  getQuiz: (id: string) => req<Quiz>('GET', `/api/quizzes/${id}`),
+  finishQuiz: (quizId: string) => req<Quiz>('POST', `/api/quizzes/${quizId}/finish`),
   pausePdf: (id: string) => req<NoteDoc>('POST', `/api/notes/pdfs/${id}/pause`),
   deletePdf: (id: string) => req('DELETE', `/api/notes/pdfs/${id}`),
   updateTerm: (docId: string, t: NoteTerm) => req<NoteTerm>('PUT', `/api/notes/pdfs/${docId}/terms/${t.id}`, t),
