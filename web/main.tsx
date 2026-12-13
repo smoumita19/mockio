@@ -9,6 +9,7 @@ import Room from './pages/Room';
 import Review from './pages/Review';
 import Progress from './pages/Progress';
 import Notes from './pages/Notes';
+import ProfilePage from './pages/Profile';
 import Stories from './pages/Stories';
 import SettingsPage from './pages/Settings';
 
@@ -52,6 +53,7 @@ function App() {
   else if (parts[0] === 'review' && parts[1]) page = <Review key={parts[1]} id={parts[1]} />;
   else if (parts[0] === 'progress') page = <Progress key={parts[1] || ''} tab={parts[1] === 'trends' ? 'trends' : 'review'} />;
   else if (parts[0] === 'notes') page = <Notes key={parts[1] || ''} folderId={parts[1]} tab={parts[2] === 'ask' ? 'ask' : 'notes'} />;
+  else if (parts[0] === 'profile') page = <ProfilePage />;
   else if (parts[0] === 'stories') page = <Stories />;
   else if (parts[0] === 'settings') page = <SettingsPage />;
   else page = <Home />;
@@ -76,6 +78,7 @@ function App() {
           {nav('/', 'Practice')}
           {nav('/progress', 'My Progress')}
           {nav('/notes', 'Notes')}
+          {nav('/profile', 'My profile')}
           {nav('/stories', 'Story bank')}
           {nav('/settings', 'Settings')}
         </nav>

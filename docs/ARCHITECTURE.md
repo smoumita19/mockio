@@ -83,6 +83,7 @@ Everything except the optional web search stays on the machine. The server liste
 | `server/engine/progress.ts` | Progress items, spaced-repetition scheduling, the review queue and "Practice next". |
 | `server/engine/delivery.ts` | Spoken-delivery scoring from recording metrics and Whisper output. |
 | `server/engine/trends.ts` | Per-session scores, delivery metrics and per-skill hit rates over time. |
+| `server/engine/resume.ts` | The resume: contact removal, AI extraction, checks, and `candidateBackground` for interview prompts. |
 | `server/engine/notes.ts` | Notes folders, the PDF queue, AI note writing, quality checks, term matching. |
 | `server/pdf.ts` | Text per page from a PDF, with OCR for scanned pages. |
 | `server/engine/notesChat.ts` | Chat about a folder: picks passages, asks the model, checks its sources. |
@@ -194,6 +195,7 @@ Every AI call in the interview flow is wrapped in `withFallback`. If the session
 | Generate questions (no web) | `generate.ts` | 150 s (coding 240 s) | session uses the bank |
 | Write notes for a section, and rewrite weak ones | `notes.ts` | 300 s, 240 s | the PDF is paused and can be resumed |
 | Separate overlapping questions | `notes.ts` | 240 s | the notes are kept as they are |
+| Sort a resume into jobs and projects | `resume.ts` | 240 s | none: the error is shown, and the profile can be filled in by hand |
 | Keywords for a large folder | `notesChat.ts` | 45 s | the words of the question |
 | Chat answer | `notesChat.ts` | 180 s | none: the error is shown and the question is kept |
 | Suggest loop from JD | `suggestLoop` | 90 s | `demoLoopSuggestion` |
@@ -218,6 +220,24 @@ flowchart TD
 ```
 
 Generated questions use the same `Question` shape as the seeded bank, so rubric grading, progress tracking and retests work on them unchanged. Removing one in Settings only marks it `retired`, so old sessions that used it still render.
+
+## Resume and profile
+
+```mermaid
+flowchart LR
+  U["Resume PDF"] --> R["pdf.ts: text,<br/>then contact details removed"]
+  R --> P["User checks<br/>and edits the text"]
+  P --> A["AI sorts it into jobs,<br/>projects and skills"]
+  A --> M["Mark values that do not<br/>match the text"]
+  M --> D[("resume: draft")]
+  D --> C["User corrects<br/>and saves"]
+  C --> S[("resume: confirmed")]
+  S --> B["candidateBackground():<br/>interview, grading and<br/>fresh-question prompts"]
+```
+
+The PDF is never written to disk, and nothing is saved or sent until the user has seen the text. Contact details are removed with patterns, both after reading and again before sending. Addresses vary too much to catch every one, which is why the user checks the text.
+
+The AI is told to copy, not improve. `matcher` then marks a value if it has a number that is not in the resume, or too many unknown words. A draft is never used in interviews. `candidateBackground` joins the confirmed resume with the user's own notes and stays under about 6,000 characters, because it is sent with every interview turn.
 
 ## PDF notes
 
@@ -298,7 +318,8 @@ The browser measures timing and pitch itself, because Whisper's word timings wer
 | `loops` | Multi-round interview loops and each round's status | Loop routes, `interview.ts` |
 | `progress` | One item per weakness (role + skill): what went wrong, latest attempt, verified passes, spaced-repetition box and due date | `progress.ts` |
 | `stories` | The candidate's story bank and where each story was used | Story routes, `interview.ts` |
-| `settings` | Model, demo mode, background notes, target JD and date, default style, company, language and fresh-question options | Settings route |
+| `resume` | One record, `main`: the profile and whether the user has confirmed it | `resume.ts` |
+| `settings` | Model, demo mode, the user's own background notes, target JD and date, default style, company, language and fresh-question options | Settings route |
 | `questions` | AI-generated questions with their source metadata | `generate.ts` |
 | `notefolders`, `notes` | Notes folders, and one record per PDF with its status and terms | `notes.ts` |
 | `notechats` | One conversation per notes folder, with sources | `notesChat.ts` |
@@ -348,7 +369,7 @@ sequenceDiagram
 
 ## Frontend
 
-The UI is a small React app with hash routing in `web/main.tsx`. Its routes are `#/`, `#/session/:id`, `#/review/:id`, `#/progress`, `#/progress/trends`, `#/stories` and `#/settings`. A context provider holds the AI status, Whisper status and settings. All server calls go through `web/api.ts`, which reuses the types from `shared/types.ts`, so the API contract is checked at compile time on both sides.
+The UI is a small React app with hash routing in `web/main.tsx`. Its routes are `#/`, `#/session/:id`, `#/review/:id`, `#/progress`, `#/progress/trends`, `#/notes`, `#/notes/:id`, `#/notes/:id/ask`, `#/profile`, `#/stories` and `#/settings`. A context provider holds the AI status, Whisper status and settings. All server calls go through `web/api.ts`, which reuses the types from `shared/types.ts`, so the API contract is checked at compile time on both sides.
 
 Trend charts are hand-written SVG in `web/components/Trends.tsx`, with no chart library. Colours come from CSS variables in `web/styles.css` with separate light and dark values.
 

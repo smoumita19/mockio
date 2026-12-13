@@ -210,10 +210,3 @@ export function defaultLoop(role: Role): RoundType[] {
       return ['recruiter', 'coding', 'technical', 'customer', 'system_design', 'behavioral'];
   }
 }
-
-export const STARTER_NOTES = `(Replace this with your own background — the interviewer asks about what is written here.)
-About [N] years of software engineering, mainly [languages and frameworks, e.g. Java, Spring Boot, PostgreSQL].
-- [Company or project]: [what you built, e.g. a scheduling service, login and roles, an AI feature] using [stack].
-- [Company or project]: [what you built] using [stack].
-- Personal projects: [name — one line each].
-(Interviewers should ask what I personally owned, how I decided, and how I measured outcomes. No metrics or customer-facing experience should be assumed.)`;

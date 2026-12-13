@@ -251,6 +251,76 @@ async function notesChecks() {
   await call('PUT', '/api/settings', { provider: 'claude-cli', forceDemo: true });
 }
 
+async function resumeChecks() {
+  const http = await import('node:http');
+  const prompts: string[] = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const prompt = JSON.parse(body).messages[1].content as string;
+      prompts.push(prompt);
+      const out = /RESUME TEXT:/.test(prompt)
+        ? {
+            headline: 'Backend Engineer', summary: '', skills: ['Java', 'Kafka', 'Kafka'], education: ['B.Tech, 2018'],
+            entries: [
+              { kind: 'job', title: 'Backend Engineer', org: 'Northwind Logistics', dates: '2019 - 2023', skills: ['Java'], points: ['Cut order processing time from 900 ms to 300 ms.', 'Led a team of 12 engineers.'] },
+              { kind: 'project', title: 'Parcel Tracker', org: 'Northwind Logistics', dates: '', skills: ['Kafka'], points: ['Built a tracking service with Kafka and PostgreSQL.'] },
+            ],
+          }
+        : { action: 'followup', text: 'What did you own?', probe: 'ownership' };
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(out) }, finish_reason: 'stop' }] }));
+    });
+  });
+  await new Promise<void>((r) => fake.listen(5298, '127.0.0.1', () => r()));
+  const read = (data: Buffer) => fetch(`${BASE}/api/resume/read?name=cv.pdf`, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: new Uint8Array(data) });
+  const status = async (method: string, url: string, body: unknown) => (await fetch(BASE + url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status;
+
+  ok((await call('GET', '/api/resume')) === null, 'there is no resume at first');
+  ok((await read(Buffer.from('hello'))).status === 400, 'a file that is not a PDF is rejected');
+  ok((await read(makePdf(Array.from({ length: 16 }, () => ({ lines: ['A page of a long book that is certainly not a resume at all.'] }))))).status === 400, 'a long document is rejected');
+  const cv = makePdf([{ lines: [
+    'Sam Example', 'sam.example@mail.test | +1 (415) 555-0134 | linkedin.com/in/sam-example', '42 Baker Street, Springfield, 62704', 'Date of birth: 1 May 1995',
+    'Backend Engineer, Northwind Logistics, 2019 - 2023', 'Cut order processing time from 900 ms to 300 ms.', 'Parcel Tracker: built a tracking service with Kafka and PostgreSQL.', 'Handled 1200000 parcels. Skills: Java, Kafka. B.Tech, 2018',
+  ] }]);
+  const r = await (await read(cv)).json();
+  ok(!/mail\.test|555|linkedin|Baker|1995/.test(r.text) && r.removed.length === 5, `contact details are removed (${r.removed.join(', ')})`);
+  ok(/2019 - 2023/.test(r.text) && /900 ms to 300 ms/.test(r.text) && /1200000/.test(r.text), 'dates and results are kept');
+  ok(!prompts.length && (await call('GET', '/api/resume')) === null, 'reading sends nothing to the AI and saves nothing');
+  ok((await status('POST', '/api/resume/extract', { fileName: 'cv.pdf', text: r.text })) === 400, 'demo mode asks for an AI provider');
+
+  await call('PUT', '/api/settings', { provider: 'openai', openaiBaseUrl: 'http://127.0.0.1:5298/v1', providerModels: { openai: 'fake-small' }, forceDemo: false, background: 'I prefer small teams.' });
+  const d = await call('POST', '/api/resume/extract', { fileName: 'cv.pdf', text: r.text + '\nsam.example@mail.test' });
+  ok(!prompts[0].includes('mail.test'), 'contact details are removed again before sending');
+  ok(!d.confirmed && d.skills.join() === 'Java,Kafka', 'the result is a draft, without duplicate skills');
+  ok(d.entries[0].toCheck?.join() === 'Led a team of 12 engineers.' && !d.entries[1].toCheck, 'a claim that is not in the resume is marked for checking');
+
+  const session = async () => {
+    const v = await call('POST', '/api/sessions', { role: 'backend', round: 'project', format: 'drill', mode: 'mock', fresh: false });
+    prompts.length = 0;
+    await call('POST', `/api/sessions/${v.session.id}/answer`, { text: 'I built the service and owned its design, and we measured the result on a dashboard.' });
+    await call('DELETE', `/api/sessions/${v.session.id}`);
+    return prompts.join('\n');
+  };
+  let sent = await session();
+  ok(!sent.includes('Northwind') && sent.includes('I prefer small teams.'), 'interviews do not use an unchecked resume');
+  d.entries[0].points.pop();
+  ok((await status('PUT', '/api/resume', { skills: [], entries: [] })) === 400 && (await status('PUT', '/api/resume', { entries: [{ kind: 'job', org: 'X' }] })) === 400, 'an empty profile or a job without a title is rejected');
+  const saved = await call('PUT', '/api/resume', d);
+  ok(saved.confirmed && !saved.entries[0].toCheck && saved.fileName === 'cv.pdf', 'saving confirms it and clears the marks');
+  sent = await session();
+  ok(sent.includes('Project: Parcel Tracker, Northwind Logistics [Kafka]') && sent.includes('900 ms to 300 ms') && !sent.includes('team of 12') && sent.includes('I prefer small teams.'), 'interviews use the checked resume and the notes');
+  await stopServer();
+  await startServer();
+  ok((await call('GET', '/api/resume')).entries.length === 2, 'the profile survives a restart');
+  await call('DELETE', '/api/resume');
+  await call('PUT', '/api/settings', { background: '(Replace this with your own background — old template)' });
+  sent = await session();
+  ok((await call('GET', '/api/resume')) === null && !/Northwind|Replace this/.test(sent) && /none given/.test(sent), 'after deleting it, interviews see neither the resume nor the old template');
+  fake.close();
+  await call('PUT', '/api/settings', { provider: 'claude-cli', forceDemo: true, background: '' });
+}
+
 async function main() {
   await startServer();
   await call('PUT', '/api/settings', { forceDemo: true });
@@ -577,9 +647,13 @@ async function main() {
   console.log('\n18. PDF notes and the Excel file (local fake AI, no cost)');
   await notesChecks();
 
-  // 19. Optional: one real Claude-backed drill.
+  // 19. Resume: read, contact details removed, checked by the user, used in interviews.
+  console.log('\n19. Resume and profile (local fake AI, no cost)');
+  await resumeChecks();
+
+  // 20. Optional: one real Claude-backed drill.
   if (process.env.E2E_AI) {
-    console.log('\n19. Claude-backed drill (uses your Claude plan)');
+    console.log('\n20. Claude-backed drill (uses your Claude plan)');
     await call('PUT', '/api/settings', { forceDemo: false });
     const a = await call('POST', '/api/sessions', { role: 'fde', round: 'technical', format: 'drill', mode: 'mock' });
     ok(!a.session.demo, 'session is AI-backed');
@@ -590,7 +664,7 @@ async function main() {
     const aEnd = await completeRound(a.session.id, () => 'I would validate the token issuer, audience and expiry, and map app roles to RBAC permissions.', 6);
     ok(aEnd.session.feedback.source === 'ai', `graded by Claude: ${aEnd.session.feedback.signal} — ${aEnd.session.feedback.summary}`);
 
-    console.log('\n20. Fresh questions from a web search (uses your Claude plan)');
+    console.log('\n21. Fresh questions from a web search (uses your Claude plan)');
     const f = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock', fresh: true, company: 'Stripe' });
     const g = f.current?.generated;
     ok(f.session.fresh && g && f.session.plan[0].startsWith('g'), `generated: "${f.current?.prompt.slice(0, 100)}" — ${g?.basis} (${g?.urls.length} source(s))`);
@@ -599,7 +673,7 @@ async function main() {
     await call('DELETE', `/api/sessions/${f.session.id}`);
 
     if (process.env.E2E_AI_CODING) {
-      console.log('\n21. Generated coding problem validated against a reference solution');
+      console.log('\n22. Generated coding problem validated against a reference solution');
       const r = await call('POST', '/api/questions/generate', { role: 'sde2', round: 'coding', count: 1, web: false });
       const q = (await call('GET', '/api/questions/generated')).find((x: any) => x.id === r.ids[0]);
       ok(q?.generated?.validated?.length > 0, `"${q?.prompt.slice(0, 80)}" — tested in ${q?.generated?.validated?.join(', ')}`);

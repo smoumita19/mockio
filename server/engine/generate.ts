@@ -56,7 +56,7 @@ function context(o: GenerateOpts): string {
     p.id !== 'general' ? `INTERVIEW STYLE: ${p.label}: ${p.interviewer}` : '',
     o.jd ? `JOB DESCRIPTION (excerpt):\n${o.jd.slice(0, 3000)}` : '',
     o.targetSkill && SKILLS[o.targetSkill] ? `EVERY QUESTION MUST PRIMARILY TEST: ${o.targetSkill} (${SKILLS[o.targetSkill].label})` : '',
-    ['project', 'behavioral', 'recruiter'].includes(o.round) && o.background ? `CANDIDATE BACKGROUND (you may refer to these projects; never invent facts about them):\n${o.background.slice(0, 1500)}` : '',
+    ['project', 'behavioral', 'recruiter'].includes(o.round) && o.background ? `CANDIDATE BACKGROUND (you may refer to these projects; never invent facts about them):\n${o.background.slice(0, 6000)}` : '',
     avoid.length ? `ALREADY IN THE BANK — do not repeat or lightly reword these:\n${avoid.join('\n')}` : '',
   ]
     .filter(Boolean)

@@ -11,7 +11,6 @@ import { recordingSupported } from '../recorder';
 
 export default function SettingsPage() {
   const { ai, settings, refresh, whisper } = useApp();
-  const [bg, setBg] = useState('');
   const [msg, setMsg] = useState('');
   const [runtimes, setRuntimes] = useState<Record<Language, boolean> | null>(null);
   const [bank, setBank] = useState<GeneratedQuestion[]>([]);
@@ -29,11 +28,10 @@ export default function SettingsPage() {
   }, []);
   useEffect(() => {
     if (settings) {
-      setBg(settings.background);
       if (settings.role) setGRole(settings.role);
       setGCompany(settings.company || '');
     }
-  }, [settings?.background, settings?.role, settings?.company]);
+  }, [settings?.role, settings?.company]);
 
   const generate = async () => {
     setGBusy(true);
@@ -152,13 +150,6 @@ export default function SettingsPage() {
           <input type="checkbox" style={{ width: 'auto' }} checked={settings.speakQuestions} onChange={(e) => save({ speakQuestions: e.target.checked })} />
           Read questions aloud by default
         </label>
-      </div>
-
-      <div className="card">
-        <h2>My background notes</h2>
-        <p className="muted">The interviewer uses these to ask about what you personally owned. Edit freely — never add numbers you can’t back up.</p>
-        <textarea rows={9} value={bg} onChange={(e) => setBg(e.target.value)} />
-        <button className="primary" style={{ marginTop: 8 }} onClick={() => save({ background: bg })}>Save notes</button>
       </div>
 
       <div className="card">

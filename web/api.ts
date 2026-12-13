@@ -1,5 +1,5 @@
 import type {
-  AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, WhisperResult, WhisperStatus,
+  AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Resume, WhisperResult, WhisperStatus,
 } from '../shared/types';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -105,6 +105,15 @@ export interface PracticeNext {
 
 export type NoteFolderSummary = NoteFolder & { docs: number; terms: number; busy: boolean };
 
+/** A resume's text with contact details removed, before anything is sent to the AI. */
+export interface ResumeText {
+  fileName: string;
+  text: string;
+  removed: string[];
+  scanned: boolean;
+  unclear: boolean;
+}
+
 export const api = {
   status: () => req<{ ai: AiStatus; whisper: WhisperStatus; settings: Settings; dataFile: string; runtimes: Record<Language, boolean> }>('GET', '/api/status'),
   profiles: () => req<Profile[]>('GET', '/api/profiles'),
@@ -163,6 +172,18 @@ export const api = {
   createStory: (b: Partial<Story>) => req<Story>('POST', '/api/stories', b),
   updateStory: (id: string, b: Partial<Story>) => req<Story>('PUT', `/api/stories/${id}`, b),
   deleteStory: (id: string) => req('DELETE', `/api/stories/${id}`),
+
+  resume: () => req<Resume | null>('GET', '/api/resume'),
+  readResume: async (file: File) => {
+    if (file.size > 20 * 1024 * 1024) throw new Error('This file is larger than 20 MB.');
+    const r = await fetch(`/api/resume/read?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: file });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `Upload failed (${r.status})`);
+    return j as ResumeText;
+  },
+  extractResume: (fileName: string, text: string) => req<Resume>('POST', '/api/resume/extract', { fileName, text }),
+  saveResume: (b: Pick<Resume, 'headline' | 'summary' | 'skills' | 'entries' | 'education'>) => req<Resume>('PUT', '/api/resume', b),
+  deleteResume: () => req('DELETE', '/api/resume'),
 
   noteFolders: () => req<NoteFolderSummary[]>('GET', '/api/notes/folders'),
   createNoteFolder: (name: string) => req<NoteFolder>('POST', '/api/notes/folders', { name }),

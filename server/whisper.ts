@@ -1,7 +1,7 @@
 // Local, offline transcription with whisper.cpp. Produces a verbatim
 // transcript (fillers kept) with word timings for pace and pause analysis.
 // Jobs run one at a time so the old dual-core CPU stays responsive.
-import { getSettings } from './settings.js';
+import { candidateNames } from './engine/resume.js';
 import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,10 +44,9 @@ const BASE_PROMPT =
   'Azure, Microsoft Entra ID, OAuth, OIDC, JWT, RBAC, FastAPI, Azure OpenAI, Azure AI Search, RAG, LLM, idempotency, concurrency, ' +
   'thread pool, deadlock, isolation level, outbox, circuit breaker, Big O, O(n), hash map, sliding window';
 
-/** Add the candidate's own proper nouns (project and company names) from their background notes. */
+/** Add the candidate's own proper nouns (companies, projects, skills) from their profile. */
 function prompt(): string {
-  const notes = getSettings().background || '';
-  const names = [...new Set(notes.match(/\b[A-Z][a-zA-Z0-9]{2,}\b/g) || [])].filter((w) => !BASE_PROMPT.includes(w)).slice(0, 25);
+  const names = candidateNames().filter((w) => !BASE_PROMPT.includes(w)).slice(0, 25);
   return `${BASE_PROMPT}${names.length ? ', ' + names.join(', ') : ''}.`;
 }
 

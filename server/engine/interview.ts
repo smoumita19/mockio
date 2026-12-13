@@ -15,6 +15,7 @@ import { SKILLS } from '../content/skills.js';
 import type { Question } from '../content/questions.js';
 import { callModel as callClaude, providerStatus, webSearchAvailable } from './llm.js';
 import { getSettings } from '../settings.js';
+import { candidateBackground } from './resume.js';
 import {
   answersFor, demoCoachNote, demoFollowup, demoGrade, demoHint, evidenceText, helpSummary, matchPoint, pacingNotes, questionResults,
   bestText, isClarifyingQuestion,
@@ -78,12 +79,13 @@ function questionText(q: Question, first: boolean, s: Session): string {
   return q.prompt;
 }
 
+const NO_BACKGROUND = '(none given: ask what they personally owned, and assume no projects, metrics or customer-facing experience)';
+
 function context(s: Session, q?: Question, story?: Story): string {
-  const settings = getSettings();
   const lines = [
     `ROLE: ${ROLE_LABELS[s.role]}`,
     `ROUND: ${ROUND_LABELS[s.round]} (${s.mode === 'mock' ? 'mock interview' : 'coaching'})`,
-    `CANDIDATE BACKGROUND NOTES (candidate-written; do not embellish):\n${settings.background}`,
+    `CANDIDATE BACKGROUND NOTES (candidate-written; do not embellish):\n${candidateBackground() || NO_BACKGROUND}`,
   ];
   if (s.jd) lines.push(`JOB DESCRIPTION (excerpt):\n${s.jd.slice(0, 2500)}`);
   if (q) {
@@ -199,7 +201,7 @@ export async function startSession(o: StartOpts): Promise<Session> {
         company: o.company,
         profileId: o.profileId,
         targetSkill: o.targetSkill,
-        background: settings.background,
+        background: candidateBackground(),
       });
       plan = qs.map((q) => q.id);
       fresh = true;
@@ -503,7 +505,7 @@ async function aiGrade(s: Session): Promise<Omit<Feedback, 'createdProgressIds' 
   const prompt = [
     `ROLE: ${ROLE_LABELS[s.role]}. ROUND: ${ROUND_LABELS[s.round]}. MODE: ${s.mode}.`,
     s.jd ? `JOB DESCRIPTION (excerpt): ${s.jd.slice(0, 2000)}` : '',
-    `CANDIDATE BACKGROUND NOTES: ${getSettings().background}`,
+    `CANDIDATE BACKGROUND NOTES: ${candidateBackground() || NO_BACKGROUND}`,
     `CRITERIA FOR THIS ROUND: ${ROUND_CRITERIA[s.round]}`,
     profileFor(s.profileId).bar ? `GRADING BAR (${profileFor(s.profileId).label}): ${profileFor(s.profileId).bar}` : '',
     s.company ? `The candidate is preparing for ${s.company}; calibrate the hire signal to that company's known bar.` : '',

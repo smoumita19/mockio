@@ -535,3 +535,31 @@ export interface NoteDoc {
   createdAt: number;
   updatedAt: number;
 }
+
+/** One job or project from the candidate's resume. */
+export interface ResumeEntry {
+  id: string;
+  kind: 'job' | 'project';
+  /** Job title, or the project's name. */
+  title: string;
+  /** Company or client; empty for a personal project. */
+  org: string;
+  dates: string;
+  skills: string[];
+  points: string[];
+  /** Values the AI returned that could not be matched to the resume text. Cleared when the user saves. */
+  toCheck?: string[];
+}
+
+export interface Resume {
+  id: 'main';
+  fileName: string;
+  /** Interviews only use a resume the user has checked. */
+  confirmed: boolean;
+  headline: string;
+  summary: string;
+  skills: string[];
+  entries: ResumeEntry[];
+  education: string[];
+  updatedAt: number;
+}

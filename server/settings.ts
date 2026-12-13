@@ -3,14 +3,13 @@
 // and from exports.
 import type { KeyedProvider, Settings } from '../shared/types.js';
 import { store } from './store.js';
-import { STARTER_NOTES } from './engine/bank.js';
 
 export function getSettings(): Settings {
   const s = store.get<Settings>('settings', 'main');
   return {
     forceDemo: false,
     model: 'sonnet',
-    background: STARTER_NOTES,
+    background: '',
     speakQuestions: true,
     profileId: 'general',
     freshQuestions: false,

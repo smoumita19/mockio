@@ -322,3 +322,8 @@ details > summary { cursor: pointer; color: var(--muted); font-weight: 500; }
 .note-answer pre { background: var(--surface); }
 .note-sources { display: flex; flex-direction: column; gap: 0.1rem; margin-top: 0.5rem; font-size: 0.82rem; color: var(--muted); }
 .note-sources a { overflow-wrap: anywhere; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 1rem; }
+.file-btn { margin: 0; position: relative; }
+.file-btn input { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; }
+.file-btn:focus-within { box-shadow: var(--ring); }
+.resume-points { margin: 0 0 0.7rem; padding-left: 1.2rem; }

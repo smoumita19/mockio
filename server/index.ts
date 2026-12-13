@@ -24,6 +24,7 @@ import { seedStories } from './content/stories.js';
 import {
   addPdf, deleteDoc, deleteFolder, deleteTerm, docsIn, editTerm, getDoc, getFolder, listFolders, pauseDoc, pdfPath, recoverInterrupted, resumeDoc, rewriteDoc, saveFolder,
 } from './engine/notes.js';
+import { candidateBackground, deleteResume, extractResume, getResume, readResume, saveResume } from './engine/resume.js';
 import { askNotes, clearChat, getChat } from './engine/notesChat.js';
 import { folderWorkbook } from './excel.js';
 import { chatPdf, folderPdf } from './notesPdf.js';
@@ -197,7 +198,7 @@ app.post('/api/questions/generate', wrap(async (req) => {
     jd: b.jd || undefined,
     company: b.company || undefined,
     profileId: b.profileId,
-    background: settings.background,
+    background: candidateBackground(),
   });
   return { created: qs.length, ids: qs.map((q) => q.id) };
 }));
@@ -343,6 +344,16 @@ app.put('/api/stories/:id', wrap((req) => {
 }));
 app.delete('/api/stories/:id', wrap((req) => {
   store.remove('stories', req.params.id as string);
+  return { ok: true };
+}));
+
+// ── Resume ─────────────────────────────────────────────────────────────
+app.get('/api/resume', wrap(() => getResume() || null));
+app.post('/api/resume/read', express.raw({ type: 'application/pdf', limit: '20mb' }), wrap((req) => readResume(String(req.query.name || ''), req.body as Buffer)));
+app.post('/api/resume/extract', wrap((req) => extractResume(req.body?.fileName, req.body?.text)));
+app.put('/api/resume', wrap((req) => saveResume(req.body)));
+app.delete('/api/resume', wrap(() => {
+  deleteResume();
   return { ok: true };
 }));
 

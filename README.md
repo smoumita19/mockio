@@ -12,7 +12,7 @@ npm run build
 npm start            # http://localhost:5174
 ```
 
-To work on the app with hot reload, run `npm run dev` instead.
+To pick up code changes by itself, run `npm run dev` instead of the last two commands. The server restarts and the page refreshes whenever a file changes. A restart pauses a PDF that is being processed, and you can resume it.
 
 ### AI provider
 
@@ -102,6 +102,15 @@ Every weakness on **My Progress** has a review schedule. Each independent pass m
 
 **My Progress → Trends** charts your scores per session, pace, filler words and thinking time, and how often each rubric skill was met earlier versus recently.
 
+### My profile: interviews based on your resume
+
+Open **My profile** and add your resume as a PDF. Mockio reads it on your computer, removes contact details it recognizes, and shows you the text. Delete anything else you want to keep private, then send it to your AI provider, which sorts it into jobs, projects and skills. Check the result and save it. You can also fill in the profile by hand, without any AI.
+
+Interviews use the profile only after you save it. The interviewer then asks about your real work, and fresh recruiter, project and behavioral questions can refer to it.
+
+- **Privacy:** the PDF is not kept. The saved profile is part of each interview prompt, and it is included in **Export JSON**.
+- **Accuracy:** anything the AI returns that does not match your resume text is marked for you to check.
+
 ### Notes from your PDFs, with chat, Excel and PDF downloads
 
 Open **Notes**, create a folder (for example "AI Infusion") and add PDFs to it. Mockio reads each one and writes interview notes: every term gets a definition, an example, a likely question and a full-sentence answer, with links to its pages in the PDF. You can search, edit and delete terms.
@@ -133,7 +142,7 @@ Whisper is used only for the verbatim text and filler words. Timing comes from t
 
 ### Data
 
-Everything is saved in `data/db.json`: sessions, loops, progress, stories, notes and settings. Use **Settings → Export JSON** to back it up. Uploaded PDFs are in `data/notes/` and recordings in `data/audio/`; the JSON backup does not include those files. The app listens only on 127.0.0.1.
+Everything is saved in `data/db.json`: sessions, loops, progress, stories, notes, your profile and settings. Use **Settings → Export JSON** to back it up. Uploaded PDFs are in `data/notes/` and recordings in `data/audio/`; the JSON backup does not include those files. The app listens only on 127.0.0.1.
 
 ## Verification
 
@@ -153,11 +162,12 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit together
 - `server/content/profiles.ts`: interview styles
 - `server/engine/generate.ts`: web-searched / JD-tailored question generation, coding-problem validation, loop-from-JD
 - `server/engine/trends.ts`: per-session scores, delivery metrics and skill hit rates over time
+- `server/engine/resume.ts`: resume reading and the background given to interviews
 - `server/engine/notes.ts`, `server/pdf.ts`: PDF notes and text recognition
 - `server/engine/notesChat.ts`: chat about a notes folder
 - `server/excel.ts`, `server/notesPdf.ts`: Excel and PDF downloads
 - `server/codeRunner.ts`: runs Java, Python and JavaScript solutions against the tests (local toolchains, timeouts)
-- `web/`: React UI (Practice, Interview room, Review, My Progress, Notes, Story bank, Settings)
+- `web/`: React UI (Practice, Interview room, Review, My Progress, Notes, My profile, Story bank, Settings)
 
 ## License
 
