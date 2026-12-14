@@ -1,58 +1,71 @@
-# Mockio 🎤
+<div align="center">
 
-**Bomb the interview here, so you don't bomb the real one.**
+# 🎤 MOCKIO
 
-Mockio is a mock interviewer that lives on your computer. It asks questions, listens to your answers, pokes at the weak spots, and then tells you honestly how it went. It never gets tired, and it never says "we'll get back to you".
+### Bomb it here. Nail it there.
 
-## What it can do
+<img src="docs/hero.svg" width="760" alt="A mock interview in Mockio: a vague answer gets No hire on Monday, and a precise one gets Strong hire on Tuesday">
 
-- 🎯 **Interview you for a job.** Fresher, backend, SDE II, AI engineer, forward deployed engineer, or any job you type in.
-- 📄 **Grill you on your own resume.** You wrote "improved performance by 40%". Mockio would like to know how.
-- 📚 **Turn PDFs into study notes.** Then chat with them, take a quiz, or be interviewed on them.
-- 💻 **Run your code.** Coding rounds in Java, Python or JavaScript, with real tests.
-- 🗣️ **Listen to how you speak.** Pace, long pauses, and (with one extra install) every "um".
-- 📖 **Build your stories.** Drafts for "Tell me about a time…", using only what your resume says.
-- 🔁 **Remember what you got wrong.** Weak topics come back until you get them right.
+</div>
 
-## Get started
+You practiced in the shower. You were brilliant.<br>
+The shower did not ask a follow-up question.
 
-You need [Node.js](https://nodejs.org) 22.13 or newer, and Chrome or Edge if you want to talk instead of type.
+**Mockio is a mock interviewer that runs on your computer, asks "why?" one more time than you'd like, and tells you the truth.**
 
-```bash
+- 🎯 **Any job.** Fresher, backend, SDE II, AI engineer, or whatever you type in
+- 📄 **It reads your resume.** Yes, even the part you hoped nobody would ask about
+- 📚 **Feed it PDFs.** Get study notes, a quiz, and an interview on them
+- 💻 **Real coding rounds.** Your code runs. Or it doesn't, and now we both know
+- 🗣️ **It hears how you talk.** Pace, long pauses, and (with a small add-on) every "um"
+- 🔁 **It remembers.** Weak topics come back until you stop getting them wrong
+- 🏠 **Your files stay home.** Saved on your computer, with no Mockio account
+
+## Choose your interviewer
+
+⚖️ **Balanced** · firm but fair, has had lunch<br>
+🏢 **Big Tech** · "and how does that scale?"<br>
+🚀 **Startup** · needs you to have started yesterday<br>
+🏦 **Enterprise / fintech** · would like to see the audit log<br>
+🤝 **Customer-facing** · is the customer, and is not happy
+
+## Get it
+
+You need [Git](https://git-scm.com), [Node.js 22.13+](https://nodejs.org), and Chrome or Edge if you want to talk out loud.
+
+```sh
+git clone https://github.com/smoumita19/mockio.git
+cd mockio
 npm install
 npm run build
 npm start
 ```
 
-Open **http://localhost:5174**, pick a role and press **Start interview**. That's it.
+1. Open **http://localhost:5174**.
+2. Pick a role and press **Start interview**.
+3. Say "great question" to buy time. It won't work, but it's tradition.
 
-For coding rounds in Python or Java, you also need Python 3 or a JDK. JavaScript works right away.
+Python and Java coding rounds also need Python 3 or a JDK. JavaScript just works.
 
 ## Give it a brain
 
-Without an AI, Mockio runs in demo mode: ready-made questions and simple grading. Connect one under **Settings → AI provider** for real follow-up questions and proper feedback:
+Mockio works without AI, but then it's reading from a script. For real follow-ups and proper feedback, open **Settings → AI provider**:
 
-| You want | Choose |
-|---|---|
-| Free | Google Gemini or Groq, with a free key and daily limits |
-| Free and fully private | Ollama or LM Studio, running on your own computer |
-| To use your Claude plan | Claude Code CLI, no key needed |
+🆓 **Free** · Google Gemini or Groq, with a free key and daily limits<br>
+🔒 **Free and private** · Ollama or LM Studio, on your own computer<br>
+🤖 **Already have a Claude plan?** · Claude Code CLI, no key needed
 
-[How to get a free key, step by step](docs/GUIDE.md#ai-provider)
+[Get a free key, step by step](docs/GUIDE.md#ai-provider). An online AI receives your answers, saved profile and PDF text so it can do its job. A local one keeps them on your computer. Speech typed out by Chrome or Edge may go through the browser maker's service.
 
-## Is my data safe?
+## Join in
 
-Your sessions, notes and recordings are saved on your computer, in the `data/` folder. If you connect an online AI, your answers, saved profile and the text of your PDFs are sent to it so it can do its job. Ollama and LM Studio keep all of that on your computer. In Chrome and Edge, speech may be turned into text by the browser maker's online service.
+Did it ask something ridiculous? [Tell us](https://github.com/smoumita19/mockio/issues). Want to see how it works? Open the [guide](docs/GUIDE.md) or the [architecture](docs/ARCHITECTURE.md).
 
-## Want more?
+<div align="center">
+<br>
 
-- [Guide](docs/GUIDE.md): every feature, setting and free AI service
-- [Architecture](docs/ARCHITECTURE.md): how it works inside, with diagrams
+**Made for people who thought of the perfect answer on the way home.**
 
-## License
+<sub>© 2026 smoumita19 · Free to use, not to sell · [License](LICENSE) · [Guide](docs/GUIDE.md) · [How it works](docs/ARCHITECTURE.md)</sub>
 
-© 2026 smoumita19. **Free to use, not to sell.**
-
-You can use, change and share Mockio for anything noncommercial, such as practicing for your own interviews, studying or teaching. Keep the copyright notice when you share it. Selling it, or using it for a business, needs my permission first. The exact terms are in the [PolyForm Noncommercial License 1.0.0](LICENSE).
-
-Now go practice. Good luck! 🍀
+</div>
