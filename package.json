@@ -2,7 +2,7 @@
   "name": "mockio",
   "version": "1.0.0",
   "private": true,
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
