@@ -8,8 +8,10 @@
 
 </div>
 
+<div align="center">
 You practiced in the shower. You were brilliant.<br>
 The shower did not ask a follow-up question.
+</div>
 
 **Mockio is a mock interviewer that runs on your computer, asks "why?" one more time than you'd like, and tells you the truth.**
 
