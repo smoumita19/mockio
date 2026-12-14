@@ -131,6 +131,11 @@ export default function QuizPanel({ folderId, docs }: { folderId: string; docs: 
         </button>
         {info.scheduled > 0 && info.nextDueAt && <p className="muted" style={{ margin: '0.8rem 0 0' }}>{plural(info.scheduled, 'missed term')} will come back for review, the next on {day(info.nextDueAt)}.</p>}
       </div>
+      <div className="card row">
+        <span><strong>Mock interview on these notes</strong> <span className="muted">Explain the topics aloud, with follow-up questions.</span></span>
+        <span className="spacer" />
+        <a className="btn" href={`#/practice/notes/${folderId}`}>Set up interview</a>
+      </div>
       {info.history.length > 0 && (
         <div className="card">
           <h2>Past quizzes</h2>

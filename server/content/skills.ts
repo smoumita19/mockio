@@ -287,6 +287,12 @@ export const SKILLS: Record<string, Skill> = Object.fromEntries(
       'What happens to your feature when the provider is slow or down?',
       'For one LLM call, write the latency and cost budget, the timeout and fallback, and three things you would put on a dashboard.'),
 
+    // Interviews on the user's own notes
+    s('notes-knowledge', 'Knowledge from your notes', 'domain',
+      ['because', 'for example', 'in practice', 'depends', 'trade-off', 'when'],
+      'Can you explain how that works, and when you would not use it?',
+      'Open the notes on this topic, close them again, and explain it aloud in five sentences with one example.'),
+
     // Any role the user describes
     s('role-knowledge', 'Core knowledge for the role', 'domain',
       ['because', 'for example', 'in practice', 'depends', 'typically', 'when'],

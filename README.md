@@ -98,9 +98,9 @@ Coding rounds offer Java (needs a JDK), Python (needs `python3`) and JavaScript 
 
 ### Spaced repetition and trends
 
-Every weakness on **My Progress** has a review schedule. Each independent pass moves it up a box and pushes the next review further out (1, 3, 7, 14, 30, 60 days); a miss brings it back the next day. With an interview date set, gaps shrink so everything gets another look first. **Practice next** picks the most overdue item.
+Every weakness on **Progress** has a review schedule. Each independent pass moves it up a box and pushes the next review further out (1, 3, 7, 14, 30, 60 days); a miss brings it back the next day. With an interview date set, gaps shrink so everything gets another look first. **Practice next** picks the most overdue item.
 
-**My Progress → Trends** charts your scores per session, pace, filler words and thinking time, and how often each rubric skill was met earlier versus recently.
+**Progress → Trends** charts your scores per session, pace, filler words and thinking time, and how often each rubric skill was met earlier versus recently.
 
 ### My profile: interviews based on your resume
 
@@ -111,9 +111,13 @@ Interviews use the profile only after you save it. The interviewer then asks abo
 - **Privacy:** the PDF is not kept. The saved profile is part of each interview prompt, and it is included in **Export JSON**.
 - **Accuracy:** anything the AI returns that does not match your resume text is marked for you to check.
 
+**Resume interview** on the Practice page asks only about your own jobs and projects: how something works, what you did yourself, and how you measured a result.
+
+**Story bank** (the second tab in My profile) holds your answers to "Tell me about a time…". **Draft stories from my resume** writes one story for each job and project. It uses only what your resume says; anything missing becomes a question for you to answer. Your own stories are not changed.
+
 ### Roles
 
-Pick a role on the Practice page:
+Choose **Job interview** on the Practice page and pick a role:
 
 - **Fresher / Entry level:** programming basics, OOP, data structures, SQL and web basics, easy coding problems, and college projects. Grading expects a beginner, not production experience.
 - **Senior Java Backend**, **SDE II**, **AI Engineer** and **Forward Deployed Engineer**, each with its own questions and rounds.
@@ -127,6 +131,8 @@ Open **Notes**, create a folder (for example "AI Infusion") and add PDFs to it. 
 
 **Quiz** (the third tab) asks 5, 10 or 20 questions from the whole folder or one PDF, part multiple choice and part short written answers that the AI grades. After each answer you see an explanation and a link to the page. Terms you miss come back for review after 1, 3, 7, 14, 30 and 60 days, or sooner if you set an interview date, and the Practice page tells you when some are due. Without an AI provider, the quiz is multiple choice made from your notes.
 
+**Mock interview on your notes** is a spoken interview on the topics in a folder, with follow-up questions. Start it from the Quiz tab, or choose **My notes** on the Practice page. Weak answers go to **Progress**, where a retest asks a new question from the same folder.
+
 **Download PDF** saves the folder's notes as a document to read or print.
 
 **Download Excel** creates one file for the folder. The first tab, "All terms", has everything with duplicates merged; after it comes one tab per PDF. The file is made from your saved notes, so your edits are included and downloading never calls the AI.
@@ -134,7 +140,7 @@ Open **Notes**, create a folder (for example "AI Infusion") and add PDFs to it. 
 **Rewrite notes** on a PDF writes its notes again. Terms you edited are kept.
 
 - **Scans:** pages without readable text go through text recognition on your computer (English only). Pages that were hard to read are listed so you can check them. Handwriting usually does not work.
-- **Privacy:** the PDF stays on your computer, but its text is sent to your AI provider, for notes, chat answers and quizzes. For confidential files, choose a local provider such as Ollama or LM Studio.
+- **Privacy:** the PDF stays on your computer, but its text is sent to your AI provider, for notes, chat answers, quizzes and interviews. For confidential files, choose a local provider such as Ollama or LM Studio.
 - **Long PDFs** are written section by section, and each section is at least one AI call. You can pause at any time. If a rate limit stops the work, press **Resume** later; finished sections are kept.
 - **Accuracy:** examples the AI added are marked "AI-added". Answers that still look too short or incomplete after one rewrite are marked "check this" in the app and shaded amber in Excel.
 
@@ -175,10 +181,11 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit together
 - `server/engine/resume.ts`: resume reading and the background given to interviews
 - `server/engine/notes.ts`, `server/pdf.ts`: PDF notes and text recognition
 - `server/engine/notesChat.ts`, `server/engine/quiz.ts`: chat and quizzes about a notes folder
+- `server/engine/sources.ts`, `server/engine/stories.ts`: interviews on your resume or notes, and story drafts
 - `server/engine/roles.ts`: the custom role, and the level that questions and grading aim at
 - `server/excel.ts`, `server/notesPdf.ts`: Excel and PDF downloads
 - `server/codeRunner.ts`: runs Java, Python and JavaScript solutions against the tests (local toolchains, timeouts)
-- `web/`: React UI (Practice, Interview room, Review, My Progress, Notes, My profile, Story bank, Settings)
+- `web/`: React UI (Practice, Interview room, Review, Progress, Notes, My profile with the Story bank, Settings)
 
 ## License
 

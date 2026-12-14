@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { api, go, type SessionView } from '../api';
 import CodeText from '../components/CodeText';
 import type { Loop, ProgressItem, QuestionResult, ScoreDim, Session } from '../../shared/types';
-import { LANGUAGE_LABELS, roleLabel, ROUND_LABELS } from '../../shared/types';
+import { LANGUAGE_LABELS, roleLabel, ROUND_LABELS, roundLabel } from '../../shared/types';
 import { RunOutput } from './Room';
 import { DESIGN_SECTIONS } from '../components/DesignPad';
 
@@ -40,7 +40,7 @@ export default function Review({ id }: { id: string }) {
   const f = s.feedback!;
   const nextRound = loop?.rounds.findIndex((r) => r.status === 'pending' || r.status === 'in_progress') ?? -1;
   const signalClass = f.signal === 'Strong hire' ? 'good' : f.signal === 'Lean hire' ? 'accent' : f.signal === 'Lean no hire' ? 'warn' : 'bad';
-  const itemFor = (skill: string) => items.find((p) => p.role === s.role && p.skill === skill);
+  const itemFor = (skill: string) => items.find((p) => f.createdProgressIds.includes(p.id) && p.skill === skill) || items.find((p) => p.role === s.role && p.skill === skill);
 
   const retry = async (questionId: string) => {
     setBusy(true);
@@ -67,10 +67,10 @@ export default function Review({ id }: { id: string }) {
   return (
     <div className="page stack">
       <div className="row">
-        <h1 style={{ margin: 0 }}>{ROUND_LABELS[s.round]} — feedback</h1>
+        <h1 style={{ margin: 0 }}>{roundLabel(s)} — feedback</h1>
         <span className={`badge ${signalClass}`} style={{ fontSize: '0.9rem' }}>{f.signal}</span>
         <span className="badge">{s.mode}</span>
-        <span className={`badge ${f.source === 'ai' ? 'good' : 'warn'}`}>{f.source === 'ai' ? 'Graded by Claude' : 'Demo grading (keyword rubric)'}</span>
+        <span className={`badge ${f.source === 'ai' ? 'good' : 'warn'}`}>{f.source === 'ai' ? 'Graded by AI' : 'Demo grading (keyword rubric)'}</span>
         <span className="spacer" />
         <small className="muted">{roleLabel(s)} · {new Date(s.startedAt).toLocaleString()}</small>
       </div>

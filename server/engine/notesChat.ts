@@ -9,7 +9,7 @@ import { docsIn, getFolder, savedPages, sectionsOf } from './notes.js';
 
 const PASSAGE_CHARS = 1400;
 /** Free-tier services often allow only a few thousand tokens a minute. */
-const budget = () => ((getSettings().provider || 'claude-cli') === 'openai' ? 16000 : 60000);
+export const budget = () => ((getSettings().provider || 'claude-cli') === 'openai' ? 16000 : 60000);
 const MAX_QUESTION = 4000;
 const KEEP_MESSAGES = 400;
 

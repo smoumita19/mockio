@@ -109,6 +109,9 @@ pre { white-space: pre-wrap; word-break: break-word; background: var(--surface-2
 .nav a { padding: 0.32rem 0.85rem; border-radius: 999px; text-decoration: none; color: var(--muted); font-weight: 550; font-size: 0.92rem; transition: color 0.15s, background 0.15s; }
 .nav a:hover { color: var(--text); }
 .nav a.active { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px rgba(27, 26, 46, 0.12); }
+.icon-link { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: var(--muted); }
+.icon-link:hover, .icon-link.active { color: var(--accent); background: var(--surface-2); }
+.icon-link svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .spacer { flex: 1; }
 .page { max-width: 1180px; margin: 0 auto; padding: 1.75rem 1.5rem 4rem; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 1rem; }
@@ -120,17 +123,6 @@ pre { white-space: pre-wrap; word-break: break-word; background: var(--surface-2
 .card .card { background: color-mix(in srgb, var(--surface-2) 45%, var(--surface)); }
 .card h2 { margin-bottom: 0.75rem; }
 .section-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; margin: 1.2rem 0 0.5rem; }
-
-/* Page header (Practice) */
-.hero { position: relative; overflow: hidden; border-radius: calc(var(--radius) + 4px); padding: 1.6rem 1.7rem; background: var(--brand-gradient); color: #fff; box-shadow: var(--shadow-lg); }
-.hero::after { content: ''; position: absolute; right: -60px; top: -80px; width: 280px; height: 280px; border-radius: 50%; background: rgba(255, 255, 255, 0.12); }
-.hero h1 { font-size: 1.75rem; margin-bottom: 0.3rem; position: relative; }
-.hero p { margin: 0; opacity: 0.92; max-width: 640px; position: relative; }
-.hero .hero-actions { margin-top: 1rem; position: relative; }
-.hero button.primary { background: #fff; color: #3f2fc0; border-color: #fff; box-shadow: none; }
-.hero button.primary:hover:not(:disabled) { filter: none; background: #f3f1ff; }
-.hero .badge, .hero .badge.warn, .hero .badge.good { background: rgba(255, 255, 255, 0.2); color: #fff; }
-.hero small, .hero .muted { color: rgba(255, 255, 255, 0.85); }
 
 /* Controls */
 button, .btn {
@@ -164,6 +156,13 @@ label { display: block; font-size: 0.85rem; font-weight: 650; margin-bottom: 0.3
 .seg button:hover:not(:disabled) { color: var(--text); }
 .seg button.on { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px rgba(27, 26, 46, 0.14); }
 .choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.6rem; }
+.choice.kinds { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+.choice.kinds button { padding: 1rem 1.1rem; background: var(--surface); }
+.choice.kinds button.on { background: var(--accent-soft); }
+.choice.kinds strong { font-size: 1.05rem; }
+.choice.kinds .badge { margin-top: 0.35rem; }
+details.more { margin: 0.2rem 0 1rem; }
+details.more > summary { font-weight: 600; margin-bottom: 0.8rem; }
 .choice.roles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
 .choice button { flex-direction: column; align-items: flex-start; text-align: left; padding: 0.8rem 0.9rem; gap: 0.2rem; border-radius: var(--radius-sm); }
 .choice button.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
@@ -354,5 +353,12 @@ details > summary { cursor: pointer; color: var(--muted); font-weight: 500; }
 .quiz-history { list-style: none; margin: 0; padding: 0; }
 .quiz-history li { display: grid; grid-template-columns: 5rem 1fr auto; gap: 0.8rem; align-items: center; padding: 0.35rem 0; border-bottom: 1px solid var(--border); }
 .quiz-history li:last-child { border-bottom: 0; }
-.due-notes { color: var(--text); text-decoration: none; }
-.due-notes:hover { border-color: var(--accent); }
+
+/* ── Progress list ──────────────────────────────────────── */
+.skill-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.skill { padding: 0.75rem 1rem; }
+.skill > summary { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; list-style: none; }
+.skill > summary::-webkit-details-marker { display: none; }
+.skill > summary::before { content: '▸'; color: var(--muted); }
+.skill[open] > summary::before { content: '▾'; }
+details.later > summary { font-weight: 600; margin-bottom: 0.5rem; }

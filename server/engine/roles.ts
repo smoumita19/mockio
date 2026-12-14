@@ -26,6 +26,7 @@ export function bankRole(r: RoleRef): Role {
 
 /** Is this question meant for the role? AI-written ones for a custom role match by its title. */
 export function fitsRole(q: Question, r: RoleRef): boolean {
+  if (q.generated?.source) return false; // written for one resume or notes interview
   if (r.role !== 'custom') return q.roles.includes(r.role);
   if (q.roles.includes('custom')) return q.generated?.roleTitle === r.customRole?.title;
   return !q.generated && q.roles.includes(bankRole(r));

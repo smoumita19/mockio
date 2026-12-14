@@ -88,6 +88,8 @@ Everything except the optional web search stays on the machine. The server liste
 | `server/pdf.ts` | Text per page from a PDF, with OCR for scanned pages. |
 | `server/engine/notesChat.ts` | Chat about a folder: picks passages, asks the model, checks its sources. |
 | `server/engine/quiz.ts` | Quizzes from a folder: picks terms, writes and grades questions, schedules missed terms. |
+| `server/engine/sources.ts` | Interviews on the resume or a notes folder: material for the question writer, and simple questions without AI. |
+| `server/engine/stories.ts` | Story bank drafts from the resume. |
 | `server/engine/roles.ts` | Custom role cleaning, which bank questions fit a role, and the job and level instructions for prompts. |
 | `server/notesPdf.ts` | Notes and chat as PDF downloads. |
 | `shared/markdown.ts` | Parses the Markdown subset used in chat answers, for the page and the PDF. |
@@ -201,6 +203,7 @@ Every AI call in the interview flow is wrapped in `withFallback`. If the session
 | Separate overlapping questions | `notes.ts` | 240 s | the notes are kept as they are |
 | Sort a resume into jobs and projects | `resume.ts` | 240 s | none: the error is shown, and the profile can be filled in by hand |
 | Suggest a role from the resume | `resume.ts` | 90 s | none: the error is shown, and the role can be typed |
+| Draft stories from the resume | `stories.ts` | 180 s | none: the error is shown; without a provider, drafts hold the first resume point and questions |
 | Write quiz questions | `quiz.ts` | 180 s | questions made from the notes' definitions |
 | Grade a written quiz answer | `quiz.ts` | 90 s | none: the error is shown and the answer is kept |
 | Keywords for a large folder | `notesChat.ts` | 45 s | the words of the question |
@@ -245,6 +248,14 @@ flowchart LR
 The PDF is never written to disk, and nothing is saved or sent until the user has seen the text. Contact details are removed with patterns, both after reading and again before sending. Addresses vary too much to catch every one, which is why the user checks the text.
 
 The AI is told to copy, not improve. `matcher` then marks a value if it has a number that is not in the resume, or too many unknown words. A draft is never used in interviews. `candidateBackground` joins the confirmed resume with the user's own notes and stays under about 6,000 characters, because it is sent with every interview turn.
+
+### Story drafts
+
+`stories.ts` asks for one story per resume entry that has none (`resumeEntryId`). A fact with a number that is not in that entry is dropped, and each missing part is stored as `(Fill in: question)`, which the UI shows as a question and the interviewer sees as "not written down yet". Starter examples nobody edited are removed.
+
+## Interviews on the resume or notes
+
+A session can have a `source`: the resume, or a notes folder. `sources.ts` gives the question writer the material, and the questions are marked with that source so they never appear in normal interviews. The source decides the round (`project` or `technical`), so grading works unchanged. If the AI fails, plain questions come from the notes' own questions or the resume entries, and the session says so. Progress items keep the source, so a retest asks something new from the same material; when a folder is deleted, its `notes-knowledge` items are no longer offered.
 
 ## PDF notes
 
@@ -387,7 +398,7 @@ sequenceDiagram
 
 ## Frontend
 
-The UI is a small React app with hash routing in `web/main.tsx`. Its routes are `#/`, `#/session/:id`, `#/review/:id`, `#/progress`, `#/progress/trends`, `#/notes`, `#/notes/:id`, `#/notes/:id/ask`, `#/notes/:id/quiz`, `#/profile`, `#/stories` and `#/settings`. A context provider holds the AI status, Whisper status and settings. All server calls go through `web/api.ts`, which reuses the types from `shared/types.ts`, so the API contract is checked at compile time on both sides.
+The UI is a small React app with hash routing in `web/main.tsx`. Its routes are `#/`, `#/session/:id`, `#/review/:id`, `#/progress`, `#/progress/trends`, `#/notes`, `#/notes/:id`, `#/notes/:id/ask`, `#/notes/:id/quiz`, `#/practice/resume`, `#/practice/notes/:id`, `#/profile`, `#/profile/stories` (also `#/stories`) and `#/settings`. A context provider holds the AI status, Whisper status and settings. All server calls go through `web/api.ts`, which reuses the types from `shared/types.ts`, so the API contract is checked at compile time on both sides.
 
 Trend charts are hand-written SVG in `web/components/Trends.tsx`, with no chart library. Colours come from CSS variables in `web/styles.css` with separate light and dark values.
 

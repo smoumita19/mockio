@@ -1,5 +1,5 @@
 import type {
-  CustomRole, AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Quiz, QuizOverview, Resume, WhisperResult, WhisperStatus,
+  PracticeSource, CustomRole, AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Quiz, QuizOverview, Resume, WhisperResult, WhisperStatus,
 } from '../shared/types';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -35,6 +35,7 @@ export interface SessionSummary {
   role: Role;
   customRole?: CustomRole;
   round: RoundType;
+  source?: PracticeSource;
   format: 'drill' | 'round';
   mode: 'mock' | 'coaching';
   status: 'active' | 'completed';
@@ -101,6 +102,7 @@ export interface PracticeNext {
   role: Role;
   customRole?: CustomRole;
   round: RoundType;
+  source?: PracticeSource;
   skill?: string;
   reason: string;
 }
@@ -127,7 +129,7 @@ export const api = {
 
   sessions: () => req<SessionSummary[]>('GET', '/api/sessions'),
   session: (id: string) => req<SessionView>('GET', `/api/sessions/${id}`),
-  start: (b: { role: Role; round: RoundType; format: 'drill' | 'round'; mode: 'mock' | 'coaching'; jd?: string; interviewDate?: string } & StartExtras) =>
+  start: (b: { role: Role; round: RoundType; format: 'drill' | 'round'; mode: 'mock' | 'coaching'; jd?: string; interviewDate?: string; source?: { kind: 'resume' } | { kind: 'notes'; folderId: string } } & StartExtras) =>
     req<SessionView>('POST', '/api/sessions', b),
   answer: (id: string, b: { text: string; durationSec?: number; viaVoice?: boolean; storyId?: string; audioId?: string; metrics?: AudioMetrics }) =>
     req<SessionView>('POST', `/api/sessions/${id}/answer`, b),
@@ -171,6 +173,7 @@ export const api = {
   startPracticeNext: () => req<SessionView>('POST', '/api/practice-next/start'),
 
   stories: () => req<Story[]>('GET', '/api/stories'),
+  draftStories: () => req<{ added: number; stories: Story[] }>('POST', '/api/stories/from-resume'),
   createStory: (b: Partial<Story>) => req<Story>('POST', '/api/stories', b),
   updateStory: (id: string, b: Partial<Story>) => req<Story>('PUT', `/api/stories/${id}`, b),
   deleteStory: (id: string) => req('DELETE', `/api/stories/${id}`),

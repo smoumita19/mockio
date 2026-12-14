@@ -3,6 +3,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { ROLES } from '../shared/types.js';
 import type { Language, Loop, ProgressItem, Role, RoundType, Session, Settings, Story } from '../shared/types.js';
+import { cleanSource } from './engine/sources.js';
+import { draftStories } from './engine/stories.js';
 import { store, uid } from './store.js';
 import {
   aiStatus, endSession, getSettings, nextQuestion, requestHint, startSession, submitAnswer, updateArtifacts,
@@ -13,7 +15,7 @@ import { callModel, listModels, webSearchAvailable } from './engine/llm.js';
 import { OPENAI_PRESETS } from './engine/providers/openai.js';
 import { publicSettings, saveSettings } from './settings.js';
 import { defaultLoop, getQuestion, briefFor, rubricFor } from './engine/bank.js';
-import { practiceNext, roundForSkill, hasFreshQuestion, recheckDue, ensureSchedule, isDue, reviewQueue } from './engine/progress.js';
+import { practiceNext, roundForSkill, canPractice, hasFreshQuestion, recheckDue, ensureSchedule, isDue, reviewQueue } from './engine/progress.js';
 import { runCode, runtimes } from './codeRunner.js';
 import { SKILLS } from './content/skills.js';
 import { getProblem, languagesFor, starterFor } from './content/coding.js';
@@ -111,14 +113,14 @@ app.get('/api/sessions', wrap(() =>
       endedAt: s.endedAt, isRetest: s.isRetest, loopId: s.loopId, signal: s.feedback?.signal, targetSkill: s.targetSkill,
       scores: s.feedback ? [s.feedback.technical.score, s.feedback.reasoning.score, s.feedback.clarity.score] : null,
       hints: s.hints.length, improvements: s.feedback?.improvements.map((i) => i.skill) || [],
-      firstQuestion: getQuestion(s.plan[0])?.prompt.slice(0, 110),
+      source: s.source, firstQuestion: getQuestion(s.plan[0])?.prompt.slice(0, 110),
     })),
 ));
 
 app.post('/api/sessions', wrap(async (req) => {
   const b = req.body;
   if (!ROLES.includes(b.role)) throw new Error('Pick a role');
-  const s = await startSession({ role: b.role, round: b.round, format: b.format || 'round', mode: b.mode || 'mock', jd: b.jd, interviewDate: b.interviewDate, ...startExtras(b) });
+  const s = await startSession({ role: b.role, round: b.round, source: cleanSource(b.source), format: b.format === 'drill' ? 'drill' : 'round', mode: b.mode || 'mock', jd: b.jd, interviewDate: b.interviewDate, ...startExtras(b) });
   return decorate(s);
 }));
 
@@ -142,6 +144,7 @@ app.post('/api/sessions/:id/retry', wrap(async (req) => {
     role: orig.role, customRole: orig.customRole, round: orig.round, format: 'drill', mode: 'mock', jd: orig.jd, interviewDate: orig.interviewDate,
     ...startExtras({ profileId: orig.profileId || 'general', company: orig.company || '', fresh: false, language: orig.artifacts.language }),
     plan: [questionId],
+    source: orig.source,
     retryOf: { sessionId: orig.id, questionId },
   });
   return decorate(s);
@@ -180,7 +183,7 @@ app.post('/api/code/run', wrap(async (req) => {
 app.get('/api/questions/generated', wrap(() =>
   store
     .all<Question>('questions')
-    .filter((q) => !q.retired)
+    .filter((q) => !q.retired && !q.generated?.source)
     .sort((a, b) => (b.generated?.at || 0) - (a.generated?.at || 0))
     .map((q) => ({ id: q.id, round: q.round, roles: q.roles, prompt: q.prompt, difficulty: q.difficulty, skills: q.skills.map((r) => (typeof r === 'string' ? r : r[0])), generated: q.generated })),
 ));
@@ -279,7 +282,7 @@ app.get('/api/progress', wrap(() => {
     .all<ProgressItem>('progress')
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .map((p) => ensureSchedule(p, settings))
-    .map((p) => ({ ...p, recheckDue: recheckDue(p, settings), due: isDue(p, settings), freshAvailable: hasFreshQuestion(p) || aiStatus().active === 'ai' }));
+    .map((p) => ({ ...p, recheckDue: recheckDue(p, settings), due: isDue(p, settings), freshAvailable: canPractice(p) && (hasFreshQuestion(p) || aiStatus().active === 'ai') }));
 }));
 app.get('/api/review-queue', wrap(() => reviewQueue(getSettings())));
 app.put('/api/progress/:id', wrap((req) => {
@@ -338,6 +341,7 @@ app.post('/api/practice-next/start', wrap(async () => {
 
 // ── Stories ────────────────────────────────────────────────────────────
 app.get('/api/stories', wrap(() => store.all<Story>('stories').sort((a, b) => b.updatedAt - a.updatedAt)));
+app.post('/api/stories/from-resume', wrap(() => draftStories()));
 app.post('/api/stories', wrap((req) => {
   const st: Story = {
     id: uid('st'), title: 'New story', source: '', situation: '', responsibility: '', decision: '', tradeoffs: '', outcome: '', tags: [], usedIn: [],

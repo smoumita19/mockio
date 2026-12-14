@@ -1,22 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import type { Story } from '../../shared/types';
-
-// Competencies interviewers commonly probe with stories.
-const COMPETENCIES: [string, string][] = [
-  ['ownership', 'Ownership'],
-  ['decisions', 'Technical decisions'],
-  ['conflict', 'Disagreement / conflict'],
-  ['feedback', 'Feedback'],
-  ['mistakes', 'Mistakes'],
-  ['leadership', 'Leadership'],
-  ['collaboration', 'Collaboration / stakeholders'],
-  ['delivery', 'Delivery / scope'],
-  ['reliability', 'Reliability / production'],
-  ['auth', 'Auth & integrations'],
-  ['applied-ai', 'Applied AI'],
-  ['reflection', 'Reflection / learning'],
-];
+import type { Resume, Story } from '../../shared/types';
+import { COMPETENCIES, isUnfilled } from '../../shared/types';
 
 const FIELDS: [keyof Story, string, string][] = [
   ['situation', 'Situation', 'Context in 1–2 sentences'],
@@ -26,13 +11,18 @@ const FIELDS: [keyof Story, string, string][] = [
   ['outcome', 'Outcome I can substantiate', 'Only what I can back up. If not measured, say so.'],
 ];
 
-const unfilled = (v: string) => !v.trim() || v.trim().startsWith('(Fill in');
+/** The question inside "(Fill in: …)", or the general hint for a field. */
+const hintFor = (v: string, general: string) => v.match(/^\(Fill in:\s*([\s\S]+?)\)?$/)?.[1] || general;
+const gapsIn = (s: Story) => FIELDS.filter(([k]) => isUnfilled(String(s[k] || ''))).length;
 
 export default function Stories() {
   const [stories, setStories] = useState<Story[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [draft, setDraft] = useState<Story | null>(null);
   const [saved, setSaved] = useState(false);
+  const [resume, setResume] = useState<Resume | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = () =>
     api.stories().then((s) => {
@@ -44,6 +34,7 @@ export default function Stories() {
     });
   useEffect(() => {
     load();
+    api.resume().then(setResume).catch(() => {});
   }, []);
 
   const pick = (s: Story) => {
@@ -57,6 +48,22 @@ export default function Stories() {
     setTimeout(() => setSaved(false), 1200);
     load();
   };
+  // Jobs and projects with details that have no story yet.
+  const missing = resume?.confirmed ? resume.entries.filter((e) => e.points.length && !stories.some((s) => s.resumeEntryId === e.id)).length : 0;
+  const fromResume = async () => {
+    setDrafting(true);
+    setMsg(null);
+    try {
+      const r = await api.draftStories();
+      setStories(r.stories);
+      pick(r.stories[0]);
+      setMsg({ ok: true, text: `Added ${r.added} ${r.added === 1 ? 'story' : 'stories'} from your resume. Answer the questions in each one to finish it.` });
+    } catch (e: any) {
+      setMsg({ ok: false, text: e.message });
+    } finally {
+      setDrafting(false);
+    }
+  };
   const add = async () => {
     const s = await api.createStory({ title: 'New story' });
     await load();
@@ -64,18 +71,20 @@ export default function Stories() {
   };
 
   return (
-    <div className="page stack">
+    <>
       <div className="row">
-        <h1 style={{ margin: 0 }}>Story bank</h1>
-        <span className="spacer" />
-        <button className="primary" onClick={add}>New story</button>
+        <span className="muted" style={{ flex: 1, minWidth: 220 }}>Real examples you can use when an interviewer says “Tell me about a time…”.</span>
+        {missing > 0 && <button className="primary" disabled={drafting} onClick={fromResume}>{drafting ? 'Writing your stories… (up to a minute)' : `Draft ${missing === 1 ? 'a story' : 'stories'} from my resume`}</button>}
+        {!resume?.confirmed && <a className="btn" href="#/profile">Add your resume to draft stories</a>}
+        <button onClick={add}>New story</button>
       </div>
+      {msg && <div className={`notice ${msg.ok ? 'good' : 'bad'}`} role="status">{msg.text}</div>}
 
       <div className="card">
         <h2>Coverage</h2>
         <div className="coverage">
           {COMPETENCIES.map(([id, label]) => {
-            const n = stories.filter((s) => s.tags.includes(id)).length;
+            const n = stories.filter((s) => s.tags.includes(id) && !gapsIn(s)).length;
             return (
               <div key={id} style={{ background: n ? 'var(--good-soft)' : 'var(--bad-soft)', color: n ? 'var(--good)' : 'var(--bad)' }}>
                 <span>{label}</span>
@@ -84,13 +93,13 @@ export default function Stories() {
             );
           })}
         </div>
-        <small className="muted">Tag stories with competencies. Red means no story yet — interviewers will ask.</small>
+        <small className="muted">Only finished stories count. Red means you have none yet, and interviewers often ask.</small>
       </div>
 
       <div className="story-layout">
         <div className="card stack" style={{ gap: '0.4rem' }}>
           {stories.map((s) => {
-            const gaps = FIELDS.filter(([k]) => unfilled(String(s[k] || ''))).length;
+            const gaps = gapsIn(s);
             return (
               <button key={s.id} className={sel === s.id ? 'primary' : ''} style={{ justifyContent: 'space-between', textAlign: 'left' }} onClick={() => pick(s)}>
                 <span>{s.title}</span>
@@ -110,13 +119,17 @@ export default function Stories() {
               <label htmlFor="st-source">Source (project / role)</label>
               <input id="st-source" value={draft.source} onChange={(e) => setDraft({ ...draft, source: e.target.value })} />
             </div>
-            {FIELDS.map(([k, label, ph]) => (
-              <div className="field" key={k}>
-                <label htmlFor={`st-${k}`}>{label}</label>
-                <textarea id={`st-${k}`} rows={3} placeholder={ph} value={String(draft[k] || '')} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} />
-                {k === 'outcome' && unfilled(draft.outcome) && <small className="muted">Interviewers will ask how you know. Write only what you can substantiate.</small>}
-              </div>
-            ))}
+            {FIELDS.map(([k, label, general]) => {
+              const v = String(draft[k] || '');
+              const original = String(stories.find((x) => x.id === draft.id)?.[k] || '');
+              return (
+                <div className="field" key={k}>
+                  <label htmlFor={`st-${k}`}>{label}</label>
+                  <small className="muted" id={`st-${k}-h`} style={{ display: 'block', marginBottom: 4 }}>{hintFor(original, general)}</small>
+                  <textarea id={`st-${k}`} aria-describedby={`st-${k}-h`} rows={3} value={isUnfilled(v) ? '' : v} onChange={(e) => setDraft({ ...draft, [k]: e.target.value || (isUnfilled(original) ? original : '') })} />
+                </div>
+              );
+            })}
             <div className="field">
               <label>Competencies</label>
               <div className="chips">
@@ -143,6 +156,6 @@ export default function Stories() {
           </div>
         )}
       </div>
-    </div>
+    </>
   );
 }

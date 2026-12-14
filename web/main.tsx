@@ -10,7 +10,6 @@ import Review from './pages/Review';
 import Progress from './pages/Progress';
 import Notes from './pages/Notes';
 import ProfilePage from './pages/Profile';
-import Stories from './pages/Stories';
 import SettingsPage from './pages/Settings';
 
 interface AppState {
@@ -53,13 +52,12 @@ function App() {
   else if (parts[0] === 'review' && parts[1]) page = <Review key={parts[1]} id={parts[1]} />;
   else if (parts[0] === 'progress') page = <Progress key={parts[1] || ''} tab={parts[1] === 'trends' ? 'trends' : 'review'} />;
   else if (parts[0] === 'notes') page = <Notes key={parts[1] || ''} folderId={parts[1]} tab={parts[2] === 'ask' || parts[2] === 'quiz' ? parts[2] : 'notes'} />;
-  else if (parts[0] === 'profile') page = <ProfilePage />;
-  else if (parts[0] === 'stories') page = <Stories />;
+  else if (parts[0] === 'profile' || parts[0] === 'stories') page = <ProfilePage tab={parts[0] === 'stories' || parts[1] === 'stories' ? 'stories' : 'resume'} />;
   else if (parts[0] === 'settings') page = <SettingsPage />;
-  else page = <Home />;
+  else page = <Home key={parts.join('/')} kind={parts[0] === 'practice' ? parts[1] : undefined} folderId={parts[2]} />;
 
   const nav = (path: string, label: string) => (
-    <a href={`#${path}`} className={(path === '/' ? hash === '/' : hash.startsWith(path)) ? 'active' : ''}>
+    <a href={`#${path}`} className={(path === '/' ? hash === '/' || hash.startsWith('/practice') : hash.startsWith(path) || (path === '/profile' && hash.startsWith('/stories'))) ? 'active' : ''}>
       {label}
     </a>
   );
@@ -76,11 +74,9 @@ function App() {
         </a>
         <nav className="nav">
           {nav('/', 'Practice')}
-          {nav('/progress', 'My Progress')}
           {nav('/notes', 'Notes')}
           {nav('/profile', 'My profile')}
-          {nav('/stories', 'Story bank')}
-          {nav('/settings', 'Settings')}
+          {nav('/progress', 'Progress')}
         </nav>
         <span className="spacer" />
         {ai && (
@@ -88,6 +84,9 @@ function App() {
             {ai.active === 'ai' ? `${PROVIDER_SHORT[ai.provider]} connected` : 'Demo mode'}
           </a>
         )}
+        <a href="#/settings" className={`icon-link ${hash.startsWith('/settings') ? 'active' : ''}`} aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.6" /><circle cx="8" cy="17" r="2.6" /></svg>
+        </a>
       </header>
       {ai && ai.active === 'demo' && (
         <div className="demo-banner">

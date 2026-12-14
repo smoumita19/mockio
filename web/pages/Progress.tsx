@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, go, type PracticeNext, type ProgressView, type SessionSummary } from '../api';
 import type { Role, RoundType, SelfStatus, Trends } from '../../shared/types';
 import TrendsPanel from '../components/Trends';
-import { roleLabel, ROLE_LABELS, ROUND_LABELS, STATUS_LABELS } from '../../shared/types';
+import { roleLabel, ROLE_LABELS, ROUND_LABELS, roundLabel, STATUS_LABELS } from '../../shared/types';
 
 const STATUSES: SelfStatus[] = ['needs_work', 'practicing', 'ready_for_retest', 'passed'];
 const statusClass: Record<SelfStatus, string> = { needs_work: 'bad', practicing: 'warn', ready_for_retest: 'info', passed: 'good' };
@@ -17,6 +17,7 @@ export default function Progress({ tab = 'review' }: { tab?: 'review' | 'trends'
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [trends, setTrends] = useState<Trends | null>(null);
+  const [all, setAll] = useState(false);
   const [view, setView] = useState<'review' | 'trends'>(tab);
 
   const load = () => {
@@ -51,9 +52,9 @@ export default function Progress({ tab = 'review' }: { tab?: 'review' | 'trends'
   return (
     <div className="page stack">
       <div className="row">
-        <h1 style={{ margin: 0 }}>My Progress</h1>
+        <h1 style={{ margin: 0 }}>Progress</h1>
         <div className="seg">
-          <button className={view === 'review' ? 'on' : ''} onClick={() => { setView('review'); history.replaceState(null, '', '#/progress'); }}>Review schedule</button>
+          <button className={view === 'review' ? 'on' : ''} onClick={() => { setView('review'); history.replaceState(null, '', '#/progress'); }}>Skills to review</button>
           <button className={view === 'trends' ? 'on' : ''} onClick={() => { setView('trends'); history.replaceState(null, '', '#/progress/trends'); }}>Trends</button>
         </div>
         <span className="spacer" />
@@ -77,7 +78,7 @@ export default function Progress({ tab = 'review' }: { tab?: 'review' | 'trends'
         <div className="card row">
           <div style={{ flex: 1, minWidth: 240 }}>
             <strong>Practice next:</strong> {pn.reason}
-            <div><small className="muted">{pn.action === 'retest' ? 'Fresh-question retest, mock rules' : '15-minute coaching drill on a fresh question'} · {ROUND_LABELS[pn.round]}</small></div>
+            <div><small className="muted">{pn.action === 'retest' ? 'Fresh-question retest, mock rules' : '15-minute coaching drill on a fresh question'} · {roundLabel(pn)}</small></div>
           </div>
           <button className="primary" disabled={busy} onClick={() => start(() => api.startPracticeNext())}>Practice next</button>
         </div>
@@ -93,17 +94,19 @@ export default function Progress({ tab = 'review' }: { tab?: 'review' | 'trends'
       {view === 'review' && shown.length > 0 && (
         <>
           <h2 style={{ margin: '0.5rem 0 0' }}>Due now <span className="badge">{due.length}</span></h2>
-          <p className="muted" style={{ margin: 0 }}>
-            Spaced repetition: each independent pass pushes a skill's next review further out (1 → 3 → 7 → 14 → 30 → 60 days); a miss brings it back tomorrow. With an interview date set, gaps shrink so everything gets another look first.
-          </p>
+          <p className="muted" style={{ margin: 0 }}>Skills you pass come back after 1, 3, 7, 14, 30 and 60 days, or sooner if you have an interview date. Open one to see what went wrong.</p>
           {!due.length && <div className="card muted">Nothing is due. Come back on {later[0]?.dueAt ? new Date(later[0].dueAt).toLocaleDateString() : 'a later day'}.</div>}
-          {due.map((p) => (
+          <div className="skill-list">{due.map((p) => (
             <Item key={p.id} p={p} busy={busy} onChange={load} onStart={(kind) => start(() => api.startProgress(p.id, kind))} />
-          ))}
-          {later.length > 0 && <h2 style={{ margin: '0.5rem 0 0' }}>Scheduled later <span className="badge">{later.length}</span></h2>}
-          {later.map((p) => (
-            <Item key={p.id} p={p} busy={busy} onChange={load} onStart={(kind) => start(() => api.startProgress(p.id, kind))} />
-          ))}
+          ))}</div>
+          {later.length > 0 && (
+            <details className="later">
+              <summary>Scheduled later ({later.length})</summary>
+              <div className="skill-list">{later.map((p) => (
+                <Item key={p.id} p={p} busy={busy} onChange={load} onStart={(kind) => start(() => api.startProgress(p.id, kind))} />
+              ))}</div>
+            </details>
+          )}
         </>
       )}
 
@@ -115,11 +118,11 @@ export default function Progress({ tab = 'review' }: { tab?: 'review' | 'trends'
             <tr><th>Date</th><th>Role</th><th>Round</th><th>Type</th><th>Signal</th><th>Scores (T/R/C)</th><th>Hints</th><th></th></tr>
           </thead>
           <tbody>
-            {shownSessions.map((s) => (
+            {(all ? shownSessions : shownSessions.slice(0, 10)).map((s) => (
               <tr key={s.id}>
                 <td>{new Date(s.startedAt).toLocaleDateString()} <small className="muted">{new Date(s.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small></td>
                 <td>{roleLabel(s)}</td>
-                <td>{ROUND_LABELS[s.round]}</td>
+                <td>{roundLabel(s)}</td>
                 <td>
                   {s.isRetest ? <span className="badge warn">retest</span> : s.format === 'drill' ? <span className="badge">drill</span> : <span className="badge">round</span>}{' '}
                   <span className="badge">{s.mode}</span> {s.loopId && <span className="badge info">loop</span>} {s.demo && <span className="badge warn">demo</span>}
@@ -127,13 +130,14 @@ export default function Progress({ tab = 'review' }: { tab?: 'review' | 'trends'
                 <td>{s.signal || <span className="muted">{s.status}</span>}</td>
                 <td>{s.scores ? s.scores.join(' / ') : '—'}</td>
                 <td>{s.hints}</td>
-                <td>{s.status === 'completed' ? <a href={`#/review/${s.id}`}>Review</a> : <a href={`#/session/${s.id}`}>Resume</a>}</td>
+                <td>{s.status === 'completed' ? <a href={`#/review/${s.id}`}>Review</a> : <a href={`#/session/${s.id}`}>Continue</a>}</td>
               </tr>
             ))}
             {!shownSessions.length && <tr><td colSpan={8} className="muted">No sessions yet.</td></tr>}
           </tbody>
         </table>
       </div>
+      {!all && shownSessions.length > 10 && <div><button onClick={() => setAll(true)}>Show all {shownSessions.length} sessions</button></div>}
       </>}
     </div>
   );
@@ -153,23 +157,23 @@ function Item({ p, busy, onChange, onStart }: { p: ProgressView; busy: boolean; 
   };
 
   return (
-    <div className="card">
-      <div className="item-head">
-        <h3 style={{ margin: 0 }}>{p.skillLabel}</h3>
-        <span className="badge">{roleLabel(p)}</span>
-        <span className="badge">{ROUND_LABELS[p.round]}</span>
-        {p.due ? (
-          <span className="badge warn">{p.recheckDue ? 'Re-check due' : 'Due for review'}</span>
-        ) : (
-          p.dueAt && <span className="badge">Next review {new Date(p.dueAt).toLocaleDateString()}</span>
-        )}
-        <span className="badge" title="Spaced-repetition box: goes up with each independent pass">Box {p.srBox ?? 0}/5</span>
+    <details className="card skill">
+      <summary>
+        <strong>{p.skillLabel}</strong>
+        <span className="muted">{roleLabel(p)} · {roundLabel(p)}</span>
         <span className="spacer" />
-        <label style={{ margin: 0 }} htmlFor={`st-${p.id}`}>My status</label>
+        {p.due ? (
+          <span className="badge warn">{p.recheckDue ? 'Check again' : 'Due'}</span>
+        ) : (
+          p.dueAt && <span className="badge">{new Date(p.dueAt).toLocaleDateString()}</span>
+        )}
+        <span className={`badge ${statusClass[p.status]}`}>{STATUS_LABELS[p.status]}</span>
+      </summary>
+      <div className="row" style={{ marginTop: '0.75rem' }}>
+        <label style={{ margin: 0 }} htmlFor={`st-${p.id}`}>My own rating</label>
         <select id={`st-${p.id}`} value={p.status} onChange={(e) => save({ status: e.target.value as SelfStatus })} style={{ width: 'auto' }}>
           {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
         </select>
-        <span className={`badge ${statusClass[p.status]}`}>self-assessed</span>
       </div>
 
       <div className="grid2" style={{ marginTop: '0.75rem' }}>
@@ -219,13 +223,13 @@ function Item({ p, busy, onChange, onStart }: { p: ProgressView; busy: boolean; 
 
       <div className="row">
         <button className="small" disabled={busy} onClick={() => onStart('drill')}>Drill (coaching)</button>
-        <button className="small primary" disabled={busy || !p.freshAvailable} onClick={() => onStart('retest')} title={p.freshAvailable ? '' : 'No unused question left for this skill'}>
+        <button className="small primary" disabled={busy || !p.freshAvailable} onClick={() => onStart('retest')} title={p.freshAvailable ? '' : 'This skill has no unused question, or its notes were deleted'}>
           Fresh retest (no hints)
         </button>
-        {!p.freshAvailable && <small className="muted">All questions for this skill have been used. Turn on Claude to generate a new one.</small>}
+        {!p.freshAvailable && <small className="muted">{p.skill === 'notes-knowledge' ? 'The notes this came from were deleted.' : 'All questions for this skill have been used. Connect an AI provider to get new ones.'}</small>}
         <span className="spacer" />
         <button className="small ghost danger" onClick={() => api.deleteProgress(p.id).then(onChange)}>Delete</button>
       </div>
-    </div>
+    </details>
   );
 }

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, go, type LoopSuggestion, type NoteFolderSummary, type PracticeNext, type ReviewQueue, type SessionSummary } from '../api';
 import { useApp } from '../main';
-import type { CustomRole, Loop, LoopRound, Mode, Profile, Role, RoundType } from '../../shared/types';
-import { LEVEL_LABELS, ROLE_LABELS, ROLE_ROUNDS, ROLES, ROUND_LABELS, roleLabel } from '../../shared/types';
+import type { CustomRole, Loop, LoopRound, Mode, Profile, Resume, Role, RoundType } from '../../shared/types';
+import { LEVEL_LABELS, ROLE_LABELS, ROLE_ROUNDS, ROLES, ROUND_LABELS, roleLabel, roundLabel } from '../../shared/types';
 import CustomRoleEditor from '../components/CustomRoleEditor';
 
 const BLURBS: Record<Exclude<Role, 'custom'>, string> = {
@@ -18,7 +18,17 @@ type Format = 'drill' | 'round' | 'loop';
 // Rounds the AI can write fresh questions for (customer rounds use built-in briefs).
 const GENERATABLE: RoundType[] = ['recruiter', 'coding', 'technical', 'system_design', 'project', 'behavioral'];
 
-export default function Home() {
+type Kind = 'job' | 'resume' | 'notes' | 'drill';
+const KINDS: Kind[] = ['job', 'resume', 'notes', 'drill'];
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** `kind` and `folderId` come from the address, for links that open one kind of practice. */
+export default function Home({ kind: wantedKind, folderId }: { kind?: string; folderId?: string }) {
+  const [kind, setKind] = useState<Kind>(KINDS.includes(wantedKind as Kind) ? (wantedKind as Kind) : 'job');
+  const [resume, setResume] = useState<Resume | null | undefined>(undefined);
+  const [folders, setFolders] = useState<NoteFolderSummary[] | null>(null);
+  const [folder, setFolder] = useState(folderId || '');
+  const [notesMode, setNotesMode] = useState<'quiz' | 'interview'>(folderId ? 'interview' : 'quiz');
   const { settings, refresh, ai } = useApp();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [profileId, setProfileId] = useState('general');
@@ -40,7 +50,6 @@ export default function Home() {
   const [err, setErr] = useState('');
   const [loops, setLoops] = useState<Loop[]>([]);
   const [active, setActive] = useState<SessionSummary[]>([]);
-  const [dueNotes, setDueNotes] = useState<NoteFolderSummary[]>([]);
   const [pn, setPn] = useState<PracticeNext | null>(null);
 
   useEffect(() => {
@@ -69,7 +78,13 @@ export default function Home() {
     api.sessions().then((s) => setActive(s.filter((x) => x.status === 'active')));
     api.practiceNext().then(setPn).catch(() => {});
     api.reviewQueue().then(setRq).catch(() => {});
-    api.noteFolders().then((f) => setDueNotes(f.filter((x) => x.due > 0))).catch(() => {});
+    api.resume().then(setResume).catch(() => setResume(null));
+    api.noteFolders().then((f) => {
+      const ready = f.filter((x) => x.terms > 0);
+      setFolders(ready);
+      // Open on the folder with the most to review, unless a link chose one.
+      setFolder((cur) => (ready.some((x) => x.id === cur) ? cur : [...ready].sort((a, b) => b.due - a.due)[0]?.id || ''));
+    }).catch(() => setFolders([]));
   };
   useEffect(load, []);
 
@@ -123,6 +138,19 @@ export default function Home() {
     }
   };
 
+  const startSource = async (source: { kind: 'resume' } | { kind: 'notes'; folderId: string }) => {
+    setBusy(true);
+    setErr('');
+    try {
+      await api.saveSettings({ role, ...(role === 'custom' ? { customRole } : {}) });
+      const v = await api.start({ role, round: source.kind === 'resume' ? 'project' : 'technical', format: format === 'drill' ? 'drill' : 'round', mode, jd: jd || undefined, interviewDate: date || undefined, source, ...extras });
+      go(`/session/${v.session.id}`);
+    } catch (e: any) {
+      setErr(e.message);
+      setBusy(false);
+    }
+  };
+
   const startNext = async () => {
     setBusy(true);
     try {
@@ -143,6 +171,49 @@ export default function Home() {
   };
 
   const activeLoops = loops.filter((l) => l.status === 'active');
+  const dueTerms = folders?.reduce((n, f) => n + f.due, 0) || 0;
+  const resumeReady = !!resume?.confirmed && resume.entries.length > 0;
+  const options = [profileId !== 'general' && profiles.find((p) => p.id === profileId)?.label, company.trim(), jd.trim() && 'job description', date && `interview on ${date}`, aiOn && fresh && 'fresh questions'].filter(Boolean);
+
+  const lengthAndMode = (loop: boolean) => (
+    <div className="grid2">
+      <div className="field">
+        <label>Length</label>
+        <div className="seg">
+          {((loop ? ['drill', 'round', 'loop'] : ['drill', 'round']) as Format[]).map((f) => {
+            const on = format === f || (!loop && f === 'round' && format === 'loop');
+            return (
+              <button key={f} className={on ? 'on' : ''} aria-pressed={on} onClick={() => setFormat(f)}>
+                {f === 'drill' ? 'Short (15 min)' : f === 'round' ? (loop ? 'Full round' : 'Full (40 min)') : 'Several rounds'}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="field">
+        <label>Mode</label>
+        <div className="seg">
+          <button className={mode === 'mock' ? 'on' : ''} aria-pressed={mode === 'mock'} onClick={() => setMode('mock')}>Mock</button>
+          <button className={mode === 'coaching' ? 'on' : ''} aria-pressed={mode === 'coaching'} onClick={() => setMode('coaching')}>Coaching</button>
+        </div>
+        <small className="muted" style={{ display: 'block', marginTop: 4 }}>{mode === 'mock' ? 'Like the real thing: no help, feedback at the end.' : 'Ask for hints as you go.'}</small>
+      </div>
+    </div>
+  );
+
+  /** A compact role choice, for interviews where the role only sets the level. */
+  const roleSelect = (
+    <>
+      <div className="field">
+        <label htmlFor="role">Role</label>
+        <select id="role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+          {ROLES.map((r) => <option key={r} value={r}>{r === 'custom' && customRole?.title ? customRole.title : ROLE_LABELS[r]}</option>)}
+        </select>
+        <small className="muted" style={{ display: 'block', marginTop: 4 }}>Sets how hard the questions and the grading are.</small>
+      </div>
+      {role === 'custom' && <CustomRoleEditor value={customRole} onChange={setCustomRole} />}
+    </>
+  );
 
   return (
     <div className="page stack">
@@ -157,7 +228,7 @@ export default function Home() {
               .filter((a) => !a.loopId)
               .map((a) => (
                 <div className="row" key={a.id}>
-                  <span className="badge accent">{ROUND_LABELS[a.round]}</span>
+                  <span className="badge accent">{roundLabel(a)}</span>
                   <span>{roleLabel(a)}</span>
                   <small>{a.format === 'drill' ? '15-min drill' : 'full round'} · {a.mode} · started {new Date(a.startedAt).toLocaleString()}</small>
                   <span className="spacer" />
@@ -169,40 +240,31 @@ export default function Home() {
         </div>
       )}
 
-      <div className="hero">
-        <div className="row" style={{ alignItems: 'flex-end', gap: '1rem' }}>
-          <div style={{ flex: 1, minWidth: 260 }}>
-            <small style={{ textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 700 }}>Practice next</small>
-            <h1>{pn?.item ? pn.item.skillLabel : 'Find your weak spots'}</h1>
-            <p>{pn ? pn.reason : 'Loading…'}</p>
-            {rq && rq.items.length > 0 && (
-              <div style={{ margin: '4px 0' }}>
-                <span className={`badge ${rq.dueNow ? 'warn' : 'good'}`}>{rq.dueNow ? `${rq.dueNow} skill${rq.dueNow > 1 ? 's' : ''} due for review` : 'Nothing due'}</span>{' '}
-                {rq.next && <small className="muted">Next: {rq.next.skillLabel} on {new Date(rq.next.at).toLocaleDateString()}</small>}
-              </div>
-            )}
-            {pn && (
-              <small>
-                {pn.action === 'retest' ? 'Fresh-question retest (mock, no hints)' : pn.action === 'drill' ? '15-min coaching drill on a fresh question' : '15-min drill'} · {roleLabel(pn)} · {ROUND_LABELS[pn.round]}
-              </small>
-            )}
-          </div>
-          <div className="hero-actions">
-            <button className="primary" disabled={busy || !pn} onClick={startNext}>Start 15-min drill →</button>
-          </div>
-        </div>
+      <h1 style={{ margin: 0 }}>What do you want to practice?</h1>
+      <div className="choice kinds">
+        <button className={kind === 'job' ? 'on' : ''} aria-pressed={kind === 'job'} onClick={() => setKind('job')}>
+          <strong>Job interview</strong>
+          <small className="muted">A real interview round for your role</small>
+        </button>
+        <button className={kind === 'resume' ? 'on' : ''} aria-pressed={kind === 'resume'} onClick={() => setKind('resume')}>
+          <strong>Resume interview</strong>
+          <small className="muted">Questions about your own jobs and projects</small>
+        </button>
+        <button className={kind === 'notes' ? 'on' : ''} aria-pressed={kind === 'notes'} onClick={() => setKind('notes')}>
+          <strong>My notes</strong>
+          <small className="muted">A quiz or interview from your PDFs</small>
+          {dueTerms > 0 && <span className="badge warn">{plural(dueTerms, 'term')} to review</span>}
+        </button>
+        <button className={kind === 'drill' ? 'on' : ''} aria-pressed={kind === 'drill'} onClick={() => setKind('drill')}>
+          <strong>Quick drill</strong>
+          <small className="muted">15 minutes on your weakest skill</small>
+          {!!rq?.dueNow && <span className="badge warn">{plural(rq.dueNow, 'skill')} to review</span>}
+        </button>
       </div>
 
-      {dueNotes.map((f) => (
-        <a key={f.id} className="card row due-notes" href={`#/notes/${f.id}/quiz`}>
-          <span><strong>{f.due} {f.due === 1 ? 'term' : 'terms'} to review</strong> <span className="muted">from {f.name}</span></span>
-          <span className="spacer" />
-          <span>Open quiz →</span>
-        </a>
-      ))}
+      {err && <div className="notice bad" role="alert">{err}</div>}
 
-      <div className="card">
-        <h2>Start a practice session</h2>
+      {kind === 'job' && <div className="card">
         <div className="field">
           <label>Role</label>
           <div className="choice roles">
@@ -218,29 +280,42 @@ export default function Home() {
           {role === 'custom' && <CustomRoleEditor value={customRole} onChange={setCustomRole} />}
         </div>
 
-        <div className="grid2">
+        {format !== 'loop' ? (
           <div className="field">
-            <label>Format</label>
+            <label>Round</label>
             <div className="seg">
-              {(['drill', 'round', 'loop'] as Format[]).map((f) => (
-                <button key={f} className={format === f ? 'on' : ''} onClick={() => setFormat(f)}>
-                  {f === 'drill' ? '15-min drill' : f === 'round' ? 'Full round' : 'Interview loop'}
-                </button>
+              {ROLE_ROUNDS[role].map((r) => (
+                <button key={r} className={round === r ? 'on' : ''} onClick={() => setRound(r)}>{ROUND_LABELS[r]}</button>
               ))}
             </div>
           </div>
+        ) : (
           <div className="field">
-            <label>Mode</label>
-            <div className="seg">
-              <button className={mode === 'mock' ? 'on' : ''} onClick={() => setMode('mock')}>Mock</button>
-              <button className={mode === 'coaching' ? 'on' : ''} onClick={() => setMode('coaching')}>Coaching</button>
+            <label>Rounds (do them in separate sittings; your place is saved)</label>
+            <div className="loop-rounds">
+              {loopRounds.map((r, i) => (
+                <div className="loop-round" key={i}>
+                  <span className="muted">{i + 1}.</span>
+                  <span className="name">{ROUND_LABELS[r]}</span>
+                  <button className="small ghost" aria-label="Move up" onClick={() => move(i, -1)}>↑</button>
+                  <button className="small ghost" aria-label="Move down" onClick={() => move(i, 1)}>↓</button>
+                  <button className="small ghost danger" onClick={() => setLoopRounds(loopRounds.filter((_, j) => j !== i))}>Remove</button>
+                </div>
+              ))}
+              <div className="row">
+                <select value={addRound} onChange={(e) => setAddRound(e.target.value as RoundType)} style={{ width: 'auto' }}>
+                  {ROLE_ROUNDS[role].map((r) => <option key={r} value={r}>{ROUND_LABELS[r]}</option>)}
+                </select>
+                <button className="small" onClick={() => setLoopRounds([...loopRounds, addRound])}>Add round</button>
+              </div>
             </div>
-            <small className="muted" style={{ display: 'block', marginTop: 4 }}>
-              {mode === 'mock' ? 'Realistic: follow-ups, no help, feedback at the end.' : 'Ask for hints (nudge → pattern → strategy → explanation); help is recorded.'}
-            </small>
           </div>
-        </div>
+        )}
 
+        {lengthAndMode(true)}
+
+        <details className="more">
+          <summary>More options{options.length ? <span className="muted">: {options.join(', ')}</span> : ''}</summary>
         <div className="grid2">
           <div className="field">
             <label htmlFor="profile">Interview style</label>
@@ -270,54 +345,20 @@ export default function Home() {
           </small>
         </div>
 
-        {format !== 'loop' ? (
-          <div className="field">
-            <label>Round</label>
-            <div className="seg">
-              {ROLE_ROUNDS[role].map((r) => (
-                <button key={r} className={round === r ? 'on' : ''} onClick={() => setRound(r)}>{ROUND_LABELS[r]}</button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="field">
-            <label>Loop rounds (complete them across sessions; your place is saved)</label>
-            <div className="loop-rounds">
-              {loopRounds.map((r, i) => (
-                <div className="loop-round" key={i}>
-                  <span className="muted">{i + 1}.</span>
-                  <span className="name">{ROUND_LABELS[r]}</span>
-                  <button className="small ghost" aria-label="Move up" onClick={() => move(i, -1)}>↑</button>
-                  <button className="small ghost" aria-label="Move down" onClick={() => move(i, 1)}>↓</button>
-                  <button className="small ghost danger" onClick={() => setLoopRounds(loopRounds.filter((_, j) => j !== i))}>Remove</button>
-                </div>
-              ))}
-              <div className="row">
-                <select value={addRound} onChange={(e) => setAddRound(e.target.value as RoundType)} style={{ width: 'auto' }}>
-                  {ROLE_ROUNDS[role].map((r) => <option key={r} value={r}>{ROUND_LABELS[r]}</option>)}
-                </select>
-                <button className="small" onClick={() => setLoopRounds([...loopRounds, addRound])}>Add round</button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <details style={{ marginBottom: '0.8rem' }} open={!!jd}>
-          <summary>Target interview (optional): job description and date</summary>
           <div className="grid2" style={{ marginTop: '0.6rem' }}>
             <div className="field" style={{ gridColumn: '1 / -1' }}>
-              <label>Job description</label>
-              <textarea value={jd} onChange={(e) => setJd(e.target.value)} placeholder="Paste the job description to tailor coverage and difficulty…" rows={5} />
+              <label htmlFor="jd">Job description (optional)</label>
+              <textarea id="jd" value={jd} onChange={(e) => setJd(e.target.value)} placeholder="Paste the job description to tailor coverage and difficulty…" rows={5} />
             </div>
             <div className="field">
-              <label>Interview date</label>
-              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <label htmlFor="jd-date">Interview date (optional)</label>
+              <input id="jd-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
             <div className="field" style={{ alignSelf: 'end' }}>
               <div className="row">
                 <button onClick={saveContext}>Save as my target interview</button>
                 <button onClick={suggest} disabled={suggesting || noRole || jd.trim().length < 40} title="Plan the rounds this company most likely runs">
-                  {suggesting ? 'Reading the JD…' : 'Build a loop from this JD'}
+                  {suggesting ? 'Reading the JD…' : 'Plan the rounds from this job description'}
                 </button>
               </div>
             </div>
@@ -331,11 +372,75 @@ export default function Home() {
           )}
         </details>
 
-        {err && <div className="notice bad" style={{ marginBottom: 8 }}>{err}</div>}
         <button className="primary" disabled={busy || noRole || (format === 'loop' && !loopRounds.length)} onClick={start}>
-          {busy ? (freshApplies ? 'Finding fresh questions… (up to 2 min)' : written && aiOn ? 'Writing questions for your role… (up to a minute)' : 'Starting…') : format === 'loop' ? 'Start interview loop' : 'Start'}
+          {busy ? (freshApplies ? 'Finding fresh questions… (up to 2 min)' : written && aiOn ? 'Writing questions for your role… (up to a minute)' : 'Starting…') : format === 'loop' ? 'Start first round' : 'Start interview'}
         </button>
-      </div>
+      </div>}
+
+      {kind === 'resume' && <div className="card">
+        {resume === undefined ? <p className="muted">Loading…</p> : !resumeReady ? (
+          <>
+            <h2>{resume ? 'Finish your resume first' : 'Add your resume first'}</h2>
+            <p className="muted">{resume ? 'Check the details on the My profile page and save them. They need at least one job or project.' : 'Upload it once, and the interviewer will ask about your real jobs and projects.'}</p>
+            <a className="btn btn-primary" href="#/profile">{resume ? 'Check my resume' : 'Add my resume'}</a>
+          </>
+        ) : (
+          <>
+            <p style={{ marginTop: 0 }}>The interviewer has read your resume and asks what you built, why, and how you know it worked.</p>
+            {roleSelect}
+            {lengthAndMode(false)}
+            <button className="primary" disabled={busy || noRole} onClick={() => startSource({ kind: 'resume' })}>{busy ? (aiOn ? 'Reading your resume and writing questions…' : 'Starting…') : 'Start interview'}</button>
+          </>
+        )}
+      </div>}
+
+      {kind === 'notes' && <div className="card">
+        {!folders ? <p className="muted">Loading…</p> : !folders.length ? (
+          <>
+            <h2>Add some notes first</h2>
+            <p className="muted">Upload PDFs you are studying, and practice with questions made from them.</p>
+            <a className="btn btn-primary" href="#/notes">Add notes</a>
+          </>
+        ) : (
+          <>
+            <div className="grid2">
+              <div className="field">
+                <label htmlFor="folder">Notes</label>
+                <select id="folder" value={folder} onChange={(e) => setFolder(e.target.value)}>
+                  {folders.map((f) => <option key={f.id} value={f.id}>{f.name} ({plural(f.terms, 'term')}{f.due ? `, ${f.due} to review` : ''})</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <label>Practice as</label>
+                <div className="seg">
+                  <button className={notesMode === 'quiz' ? 'on' : ''} aria-pressed={notesMode === 'quiz'} onClick={() => setNotesMode('quiz')}>Quiz</button>
+                  <button className={notesMode === 'interview' ? 'on' : ''} aria-pressed={notesMode === 'interview'} onClick={() => setNotesMode('interview')}>Mock interview</button>
+                </div>
+                <small className="muted" style={{ display: 'block', marginTop: 4 }}>{notesMode === 'quiz' ? 'Multiple choice and short answers, checked one at a time.' : 'Explain the topics aloud, with follow-up questions.'}</small>
+              </div>
+            </div>
+            {notesMode === 'quiz' ? (
+              <a className="btn btn-primary" href={`#/notes/${folder}/quiz`}>Open quiz</a>
+            ) : (
+              <>
+                {roleSelect}
+                {lengthAndMode(false)}
+                <button className="primary" disabled={busy || noRole} onClick={() => startSource({ kind: 'notes', folderId: folder })}>{busy ? (aiOn ? 'Writing questions from your notes…' : 'Starting…') : 'Start interview'}</button>
+              </>
+            )}
+          </>
+        )}
+      </div>}
+
+      {kind === 'drill' && <div className="card">
+        <h2>{pn?.item ? pn.item.skillLabel : 'Find your weak spots'}</h2>
+        <p style={{ marginTop: 0 }}>{pn ? pn.reason : 'Loading…'}</p>
+        {pn && <p className="muted">{pn.action === 'retest' ? 'A new question with no hints, to check that you have it' : pn.action === 'drill' ? 'A new question, with hints if you need them' : 'One question to start with'} · {roleLabel(pn)} · {roundLabel(pn)}</p>}
+        <div className="row">
+          <button className="primary" disabled={busy || !pn} onClick={startNext}>{busy ? 'Starting…' : 'Start drill'}</button>
+          {!!rq?.items.length && <a className="btn ghost" href="#/progress">See all skills</a>}
+        </div>
+      </div>}
     </div>
   );
 }

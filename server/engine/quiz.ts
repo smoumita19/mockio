@@ -18,7 +18,7 @@ interface Item {
 }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
-function shuffle<T>(list: T[]): T[] {
+export function shuffle<T>(list: T[]): T[] {
   const a = [...list];
   for (let i = a.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -28,7 +28,7 @@ function shuffle<T>(list: T[]): T[] {
 }
 
 /** Terms that can be asked about; the same concept in two PDFs counts once, keeping the one that is due. */
-function itemsIn(folderId: string, docId?: string): Item[] {
+export function itemsIn(folderId: string, docId?: string): Item[] {
   const all = docsIn(folderId)
     .filter((d) => !docId || d.id === docId)
     .flatMap((d) => d.terms.filter((t) => t.definition).map((t) => ({ d, t })))

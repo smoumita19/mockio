@@ -1,11 +1,28 @@
 import { useEffect, useState } from 'react';
-import { api, type ResumeText } from '../api';
+import { api, go, type ResumeText } from '../api';
 import { useApp } from '../main';
+import Stories from './Stories';
 import type { Resume, ResumeEntry } from '../../shared/types';
 
 const BLANK: Resume = { id: 'main', fileName: '', confirmed: false, headline: '', summary: '', skills: [], entries: [], education: [], updatedAt: 0 };
 
-export default function ProfilePage() {
+export default function ProfilePage({ tab }: { tab: 'resume' | 'stories' }) {
+  return (
+    <div className="page stack">
+      <div>
+        <h1>My profile</h1>
+        <p className="muted">What the interviewer knows about you, and the stories you can tell.</p>
+      </div>
+      <nav className="tabs" style={{ marginBottom: 0 }} aria-label="My profile">
+        <button className={tab === 'resume' ? 'on' : ''} aria-current={tab === 'resume' ? 'page' : undefined} onClick={() => go('/profile')}>Resume</button>
+        <button className={tab === 'stories' ? 'on' : ''} aria-current={tab === 'stories' ? 'page' : undefined} onClick={() => go('/profile/stories')}>Story bank</button>
+      </nav>
+      {tab === 'stories' ? <Stories /> : <ResumeTab />}
+    </div>
+  );
+}
+
+function ResumeTab() {
   const [resume, setResume] = useState<Resume | null | undefined>(undefined);
   const [editing, setEditing] = useState<Resume | null>(null);
   const [preview, setPreview] = useState<ResumeText | null>(null);
@@ -71,15 +88,11 @@ export default function ProfilePage() {
     );
 
   return (
-    <div className="page stack">
-      <div>
-        <h1>My profile</h1>
-        <p className="muted">What the interviewer knows about you.</p>
-      </div>
+    <>
       {error && <div className="notice bad" role="alert">{error}</div>}
       {body}
       {!preview && !form && <OwnNotes />}
-    </div>
+    </>
   );
 }
 
@@ -308,6 +321,12 @@ function ResumeView({ r, onEdit, onDelete, onRead }: { r: Resume; onEdit: () => 
           </section>
         );
       })}
+      <div className="card row">
+        <span><strong>Practice with your resume</strong> <span className="muted">Answer questions about it, or turn it into stories.</span></span>
+        <span className="spacer" />
+        <a className="btn small" href="#/profile/stories">Story bank</a>
+        <a className="btn small" href="#/practice/resume">Resume interview</a>
+      </div>
       <div className="row">
         <Upload compact onRead={onRead} />
         <span className="spacer" />

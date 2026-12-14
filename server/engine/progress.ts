@@ -1,13 +1,14 @@
 // Progress items: created from feedback improvements, updated by drills and
 // retests. Self-assessed status is only changed by the user; verified
 // attempts are recorded separately.
-import type { CustomRole, ProgressItem, Role, RoundType, Session, Settings } from '../../shared/types.js';
+import type { CustomRole, PracticeSource, ProgressItem, Role, RoundType, Session, Settings } from '../../shared/types.js';
 import { ROLE_ROUNDS } from '../../shared/types.js';
 import { store, uid } from '../store.js';
 import { SKILLS } from '../content/skills.js';
 import { getQuestion, analyzeJd, allQuestions } from './bank.js';
 import { answersFor } from './demo.js';
 import { fitsRole, type RoleRef } from './roles.js';
+import { sameSource, sourceAvailable, SOURCE_ROUND } from './sources.js';
 
 // ── Spaced repetition (Leitner boxes) ──────────────────────────────────
 // Box 0 = struggling (review tomorrow). Each independent pass moves the skill
@@ -111,7 +112,7 @@ export function applyFeedbackToProgress(s: Session, settings?: Settings): string
   for (const imp of fb.improvements) {
     const open = store
       .all<ProgressItem>('progress')
-      .find((p) => p.role === s.role && p.customRole?.title === s.customRole?.title && p.skill === imp.skill && p.status !== 'passed');
+      .find((p) => p.role === s.role && p.customRole?.title === s.customRole?.title && sameSource(p.source, s.source) && p.skill === imp.skill && p.status !== 'passed');
     if (open) {
       if (open.id === s.progressItemId) continue;
       open.latestAttempt = fullAnswer(s, imp.questionId) || imp.quote;
@@ -138,6 +139,7 @@ export function applyFeedbackToProgress(s: Session, settings?: Settings): string
       role: s.role,
       customRole: s.customRole,
       round: s.round,
+      source: s.source,
       skill: imp.skill,
       skillLabel: imp.skillLabel,
       stuck: imp.missing,
@@ -174,7 +176,11 @@ export function roundForSkill(role: RoleRef, skill: string, preferred?: RoundTyp
   return order.find(has) || preferred || 'technical';
 }
 
+/** Questions about deleted notes cannot be asked any more. */
+export const canPractice = (item: ProgressItem) => item.skill !== 'notes-knowledge' || (!!item.source && sourceAvailable(item.source));
+
 export function hasFreshQuestion(item: ProgressItem): boolean {
+  if (item.source && sourceAvailable(item.source)) return true;
   return allQuestions().some(
     (q) =>
       fitsRole(q, item) &&
@@ -211,6 +217,7 @@ export interface PracticeNext {
   role: Role;
   customRole?: CustomRole;
   round: RoundType;
+  source?: PracticeSource;
   skill?: string;
   reason: string;
 }
@@ -222,6 +229,7 @@ export function practiceNext(settings: Settings): PracticeNext {
   const items = store.all<ProgressItem>('progress');
   let best: { item: ProgressItem; score: number; why: string[] } | undefined;
   for (const item of items) {
+    if (!canPractice(item)) continue;
     ensureSchedule(item, settings);
     const why: string[] = [];
     const lastVerified = item.verified[item.verified.length - 1];
@@ -254,7 +262,8 @@ export function practiceNext(settings: Settings): PracticeNext {
       action: retest ? 'retest' : 'drill',
       role: it.role,
       customRole: it.customRole,
-      round: roundForSkill(it, it.skill, it.round, it.usedQuestionIds),
+      source: it.source && sourceAvailable(it.source) ? it.source : undefined,
+      round: it.source && sourceAvailable(it.source) ? SOURCE_ROUND[it.source.kind] : roundForSkill(it, it.skill, it.round, it.usedQuestionIds),
       skill: it.skill,
       reason: `${it.skillLabel} (${it.status.replace(/_/g, ' ')})${best.why.length ? ' — ' + best.why.join('; ') : ''}.`,
     };

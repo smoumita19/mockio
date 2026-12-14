@@ -2,10 +2,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
-  CustomRole, AiStatus, AudioMetrics, Feedback, HintKind, Loop, Mode, ProgressItem, Role, RoundType, Session, Settings, Story, Turn,
+  CustomRole, PracticeSource, AiStatus, AudioMetrics, Feedback, HintKind, Loop, Mode, ProgressItem, Role, RoundType, Session, Settings, Story, Turn,
 } from '../../shared/types.js';
 import type { Language } from '../../shared/types.js';
-import { LANGUAGE_LABELS, ROLE_ROUNDS, ROUND_LABELS } from '../../shared/types.js';
+import { LANGUAGE_LABELS, ROLE_ROUNDS, ROUND_LABELS, isUnfilled, roundLabel } from '../../shared/types.js';
 import { store, uid } from '../store.js';
 import { roleLabel, roleNote } from './roles.js';
 import { runtimes } from '../codeRunner.js';
@@ -13,6 +13,7 @@ import { getQuestion, rubricFor, selectPlan, briefFor, skillIds, ROUND_COUNTS, R
 import { getProblem, languagesFor, starterFor } from '../content/coding.js';
 import { profileFor } from '../content/profiles.js';
 import { generateQuestions, GENERATABLE } from './generate.js';
+import { plainQuestions, sourceAvailable, SOURCE_COUNT, SOURCE_ROUND } from './sources.js';
 import { SKILLS } from '../content/skills.js';
 import type { Question } from '../content/questions.js';
 import { callModel as callClaude, providerStatus, webSearchAvailable } from './llm.js';
@@ -86,7 +87,7 @@ const NO_BACKGROUND = '(none given: ask what they personally owned, and assume n
 function context(s: Session, q?: Question, story?: Story): string {
   const lines = [
     `ROLE: ${roleLabel(s)}`,
-    `ROUND: ${ROUND_LABELS[s.round]} (${s.mode === 'mock' ? 'mock interview' : 'coaching'})`,
+    `ROUND: ${roundLabel(s)} (${s.mode === 'mock' ? 'mock interview' : 'coaching'})`,
     `CANDIDATE BACKGROUND NOTES (candidate-written; do not embellish):\n${candidateBackground() || NO_BACKGROUND}`,
   ];
   if (s.jd) lines.push(`JOB DESCRIPTION (excerpt):\n${s.jd.slice(0, 2500)}`);
@@ -107,8 +108,9 @@ function context(s: Session, q?: Question, story?: Story): string {
     if (q.round === 'customer' && s.artifacts.briefNotes) lines.push(`CANDIDATE BRIEF NOTES:\n${s.artifacts.briefNotes.slice(0, 2000)}`);
   }
   if (story) {
+    const part = (v: string) => (isUnfilled(v) ? '(not written down yet)' : v);
     lines.push(
-      `STORY THE CANDIDATE IS USING ("${story.title}", used ${story.usedIn.length} time(s) before):\nSituation: ${story.situation}\nResponsibility: ${story.responsibility}\nDecision: ${story.decision}\nTrade-offs: ${story.tradeoffs}\nOutcome: ${story.outcome}`,
+      `STORY THE CANDIDATE IS USING ("${story.title}", used ${story.usedIn.length} time(s) before):\nSituation: ${part(story.situation)}\nResponsibility: ${part(story.responsibility)}\nDecision: ${part(story.decision)}\nTrade-offs: ${part(story.tradeoffs)}\nOutcome: ${part(story.outcome)}`,
     );
   }
   return lines.join('\n\n');
@@ -117,7 +119,7 @@ function context(s: Session, q?: Question, story?: Story): string {
 function system(s: Session): string {
   const p = profileFor(s.profileId);
   return [
-    `You are a realistic, rigorous interviewer for a ${roleLabel(s)} role, running the ${ROUND_LABELS[s.round]} round.`,
+    `You are a realistic, rigorous interviewer for a ${roleLabel(s)} role, running ${s.source ? (s.source.kind === 'resume' ? 'an interview about their resume' : 'a technical interview on topics they studied') : `the ${ROUND_LABELS[s.round]} round`}.`,
     'Be direct and concise like a real interviewer: one question at a time, spoken style, no praise padding.',
     roleNote(s),
     p.interviewer,
@@ -152,6 +154,8 @@ export interface StartOpts {
   targetSkill?: string;
   progressItemId?: string;
   isRetest?: boolean;
+  /** Ask about the user's resume or notes instead of drawing from the bank. Checked by the caller. */
+  source?: PracticeSource;
   profileId?: string;
   company?: string;
   /** Generate new questions (web search / JD) instead of drawing from the bank. */
@@ -178,11 +182,14 @@ async function initCode(s: Session, problemId: string, wanted?: Language) {
 export async function startSession(o: StartOpts): Promise<Session> {
   const settings = getSettings();
   const item = o.progressItemId ? store.get<ProgressItem>('progress', o.progressItemId) : undefined;
+  if (item?.skill === 'notes-knowledge' && !(item.source && sourceAvailable(item.source))) throw new Error('The notes this came from were deleted, so it can no longer be practiced. You can delete it on the Progress page.');
+  const source = o.source || (item?.source && sourceAvailable(item.source) ? item.source : undefined);
+  if (source) o = { ...o, round: SOURCE_ROUND[source.kind] };
   if (!ROLE_ROUNDS[o.role]?.includes(o.round) && !(o.plan?.length || item)) throw new Error('This role does not have that round');
   const customRole = o.role === 'custom' ? o.customRole || settings.customRole : undefined;
   if (o.role === 'custom' && !customRole) throw new Error('Describe your role first');
   const exclude = item ? item.usedQuestionIds : [];
-  let plan = o.plan?.length ? o.plan : selectPlan({
+  let plan = o.plan?.length ? o.plan : source ? [] : selectPlan({
     role: o.role,
     customRole,
     round: o.round,
@@ -194,14 +201,29 @@ export async function startSession(o: StartOpts): Promise<Session> {
     company: o.company,
   });
   // Generate when asked to, or when a retest/drill has run out of unused questions for its skill.
-  const first = getQuestion(plan[0]);
+  const first = plan.length ? getQuestion(plan[0]) : undefined;
   const outOfQuestions = !!o.targetSkill && (!first || !skillIds(first).includes(o.targetSkill) || exclude.includes(first.id));
   const ai = aiStatus().active === 'ai';
   // The built-in bank cannot know the user's own job, so its job-specific rounds are always written for it.
   const written = !!customRole && ['technical', 'system_design', 'project'].includes(o.round);
   let freshNote = '';
   let fresh = false;
-  if (!o.plan?.length && ai && GENERATABLE.includes(o.round) && (o.fresh || outOfQuestions || written)) {
+  if (source && !o.plan?.length) {
+    const count = item ? 1 : SOURCE_COUNT[o.format];
+    const about = item ? `${item.originalQuestion}\nWhat was missing: ${item.stuck}` : undefined;
+    let qs: Question[] = [];
+    if (ai)
+      try {
+        qs = await generateQuestions({ role: o.role, customRole, round: o.round, count, model: settings.model, web: false, jd: source.kind === 'resume' ? o.jd : undefined, company: o.company, profileId: o.profileId, targetSkill: o.targetSkill, source, about });
+      } catch (e: any) {
+        console.warn('[generate] using plain questions:', e.message);
+        freshNote = `The AI could not write questions (${e.message.slice(0, 160)}), so these are simple ones.`;
+      }
+    else freshNote = 'Without an AI provider, these are simple questions.';
+    if (!qs.length) qs = plainQuestions(source, { role: o.role, customRole }, count, about);
+    if (o.targetSkill) for (const q of qs) if (!skillIds(q).includes(o.targetSkill)) store.put('questions', q.id, Object.assign(q, { skills: [o.targetSkill, ...q.skills] }));
+    plan = qs.map((q) => q.id);
+  } else if (!o.plan?.length && ai && GENERATABLE.includes(o.round) && (o.fresh || outOfQuestions || written)) {
     try {
       const qs = await generateQuestions({
         role: o.role,
@@ -241,6 +263,7 @@ export async function startSession(o: StartOpts): Promise<Session> {
     targetSkill: o.targetSkill,
     progressItemId: o.progressItemId,
     isRetest: o.isRetest,
+    source,
     retryOf: o.retryOf,
     profileId: o.profileId && o.profileId !== 'general' ? o.profileId : undefined,
     company: o.company?.trim() || undefined,
@@ -267,7 +290,7 @@ export async function startSession(o: StartOpts): Promise<Session> {
       ? 'Retry: same question as before. Use the feedback — headline first, then the parts you missed. Mock rules, no hints.'
       : o.isRetest
       ? `Retest: ${SKILLS[o.targetSkill!]?.label}. ${exclude.includes(plan[0]) ? 'You have seen every question on this skill, so this one comes back.' : 'This is a fresh question,'} ${exclude.includes(plan[0]) ? 'Mock' : 'mock'} rules — no hints. Take your time.`
-      : `${ROUND_LABELS[o.round]} — ${o.format === 'drill' ? '15-minute drill' : `about ${s.durationMin} minutes`}, ${s.mode === 'mock' ? 'mock mode: feedback comes at the end' : 'coaching mode: ask for a hint any time'}.`;
+      : `${roundLabel({ round: o.round, source })} — ${o.format === 'drill' ? '15-minute drill' : `about ${s.durationMin} minutes`}, ${s.mode === 'mock' ? 'mock mode: feedback comes at the end' : 'coaching mode: ask for a hint any time'}.`;
   const style = [s.profileId ? profileFor(s.profileId).label + ' style' : '', s.company ? `targeting ${s.company}` : ''].filter(Boolean).join(', ');
   s.turns.push(turn({ who: 'system', kind: 'info', text: intro + (style ? ` (${style}.)` : '') }));
   if (freshNote) s.turns.push(turn({ who: 'system', kind: 'info', text: freshNote }));
@@ -518,7 +541,7 @@ async function aiGrade(s: Session): Promise<Omit<Feedback, 'createdProgressIds' 
   const closing = s.turns.filter((t) => t.who === 'candidate' && !t.questionId).map((t) => t.text).join(' ');
   const spoken = s.turns.some((t) => t.viaVoice);
   const prompt = [
-    `ROLE: ${roleLabel(s)}. ROUND: ${ROUND_LABELS[s.round]}. MODE: ${s.mode}.`,
+    `ROLE: ${roleLabel(s)}. ROUND: ${roundLabel(s)}. MODE: ${s.mode}.`,
     roleNote(s),
     s.jd ? `JOB DESCRIPTION (excerpt): ${s.jd.slice(0, 2000)}` : '',
     `CANDIDATE BACKGROUND NOTES: ${candidateBackground() || NO_BACKGROUND}`,

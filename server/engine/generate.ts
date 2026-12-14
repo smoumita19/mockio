@@ -2,8 +2,9 @@
 // being asked recently (for a company, a JD or just the role), then writes
 // questions in the bank's own format so rubric grading, progress tracking and
 // retests work unchanged. Generated questions are saved and reused.
-import type { CustomRole, GeneratedMeta, Language, Role, RoundType } from '../../shared/types.js';
-import { ROLE_ROUNDS, ROUND_LABELS } from '../../shared/types.js';
+import type { CustomRole, GeneratedMeta, Language, PracticeSource, Role, RoundType } from '../../shared/types.js';
+import { ROLE_ROUNDS, ROUND_LABELS, roundLabel } from '../../shared/types.js';
+import { sameSource, sourcePrompt, sourceSkills } from './sources.js';
 import { store, uid } from '../store.js';
 import { SKILLS } from '../content/skills.js';
 import { QUESTIONS, type Question, type SkillRef } from '../content/questions.js';
@@ -28,6 +29,10 @@ export interface GenerateOpts {
   profileId?: string;
   targetSkill?: string;
   background?: string;
+  /** Ask only about this material. */
+  source?: PracticeSource;
+  /** A weakness to come back to, for drills on a source. */
+  about?: string;
 }
 
 const CROSS = ['tradeoffs', 'evidence', 'ownership', 'clarify', 'reflection'];
@@ -50,18 +55,19 @@ const urls = (v: unknown) =>
 function context(o: GenerateOpts): string {
   const p = profileFor(o.profileId);
   const avoid = allQuestions()
-    .filter((q) => q.round === o.round && fitsRole(q, o))
+    .filter((q) => (o.source ? sameSource(q.generated?.source, o.source) : q.round === o.round && fitsRole(q, o)))
     .map((q) => `- ${q.prompt.slice(0, 140)}`)
     .slice(-40);
   return [
     `ROLE: ${roleLabel(o)}`,
     roleNote(o),
-    `ROUND: ${ROUND_LABELS[o.round]}`,
+    `ROUND: ${roundLabel(o)}`,
     o.company ? `TARGET COMPANY: ${o.company}` : '',
     p.id !== 'general' ? `INTERVIEW STYLE: ${p.label}: ${p.interviewer}` : '',
     o.jd ? `JOB DESCRIPTION (excerpt):\n${o.jd.slice(0, 3000)}` : '',
     o.targetSkill && SKILLS[o.targetSkill] ? `EVERY QUESTION MUST PRIMARILY TEST: ${o.targetSkill} (${SKILLS[o.targetSkill].label})` : '',
-    ['project', 'behavioral', 'recruiter'].includes(o.round) && o.background ? `CANDIDATE BACKGROUND (you may refer to these projects; never invent facts about them):\n${o.background.slice(0, 6000)}` : '',
+    o.source ? sourcePrompt(o.source, o.about).material : '',
+    !o.source && ['project', 'behavioral', 'recruiter'].includes(o.round) && o.background ? `CANDIDATE BACKGROUND (you may refer to these projects; never invent facts about them):\n${o.background.slice(0, 6000)}` : '',
     avoid.length ? `ALREADY IN THE BANK — do not repeat or lightly reword these:\n${avoid.join('\n')}` : '',
   ]
     .filter(Boolean)
@@ -69,6 +75,7 @@ function context(o: GenerateOpts): string {
 }
 
 function research(o: GenerateOpts): string {
+  if (o.source) return sourcePrompt(o.source).task;
   if (!o.web) return o.jd ? 'Base the questions on the job description: its stack, responsibilities and seniority.' : 'Use your knowledge of what is commonly asked in this round today.';
   const who = o.company ? `${o.company} ${roleLabel(o)}` : `${roleLabel(o)} roles${o.jd ? ' like the job description' : ''}`;
   return `RESEARCH FIRST: use WebSearch (at most 4 searches, WebFetch at most 2 pages) to find questions candidates report being asked in the last 12-18 months in ${ROUND_LABELS[o.round]} interviews for ${who}. Good sources: Glassdoor and Blind interview reviews, LeetCode Discuss interview experiences, Reddit (r/cscareerquestions, r/ExperiencedDevs), engineering blogs and interview-prep write-ups. Prefer questions reported by several candidates. Paraphrase; do not copy long text. If the search finds little, fall back to what is typical for this round and say so in "basis".`;
@@ -78,7 +85,8 @@ function meta(o: GenerateOpts, basis: string, sourceUrls: string[]): GeneratedMe
   return {
     at: Date.now(),
     roleTitle: o.role === 'custom' ? o.customRole?.title : undefined,
-    by: o.web ? 'web' : o.jd ? 'jd' : 'ai',
+    source: o.source,
+    by: o.source ? o.source.kind : o.web ? 'web' : o.jd ? 'jd' : 'ai',
     company: o.company?.trim() || undefined,
     profileId: o.profileId && o.profileId !== 'general' ? o.profileId : undefined,
     basis: basis || (o.web ? 'Web search' : o.jd ? 'Job description' : 'AI-written'),
@@ -88,7 +96,7 @@ function meta(o: GenerateOpts, basis: string, sourceUrls: string[]): GeneratedMe
 
 // ── Spoken-round questions ─────────────────────────────────────────────
 async function generateSpoken(o: GenerateOpts): Promise<Question[]> {
-  const allowed = allowedSkills(o.round, o);
+  const allowed = o.source ? sourceSkills(o.source, allowedSkills('technical', o.source.kind === 'notes' ? { role: 'custom' } : o), allowedSkills('project', o)) : allowedSkills(o.round, o);
   const prompt = `${context(o)}
 
 ${research(o)}

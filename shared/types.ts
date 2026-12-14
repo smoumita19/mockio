@@ -69,6 +69,13 @@ export const ROUND_LABELS: Record<RoundType, string> = {
   customer: 'Customer simulation',
 };
 
+/** What an interview is about, when it is not a normal round: the user's resume or a notes folder. */
+export type PracticeSource = { kind: 'resume' } | { kind: 'notes'; folderId: string; folderName: string };
+
+/** The name of a round or session as shown to the user. */
+export const roundLabel = (s: { round: RoundType; source?: PracticeSource }): string =>
+  s.source?.kind === 'resume' ? 'Resume interview' : s.source?.kind === 'notes' ? `Interview on ${s.source.folderName}` : ROUND_LABELS[s.round];
+
 export const STATUS_LABELS: Record<SelfStatus, string> = {
   needs_work: 'Needs work',
   practicing: 'Practicing',
@@ -283,6 +290,7 @@ export interface Session {
   targetSkill?: string;
   progressItemId?: string;
   isRetest?: boolean;
+  source?: PracticeSource;
   /** Immediate retry of one question from an earlier session. */
   retryOf?: { sessionId: string; questionId: string };
   profileId?: string;
@@ -345,6 +353,7 @@ export interface ProgressItem {
   role: Role;
   customRole?: CustomRole;
   round: RoundType;
+  source?: PracticeSource;
   skill: string;
   skillLabel: string;
   stuck: string;
@@ -366,6 +375,25 @@ export interface ProgressItem {
   updatedAt: number;
 }
 
+/** Competencies interviewers commonly probe with stories. */
+export const COMPETENCIES: [string, string][] = [
+  ['ownership', 'Ownership'],
+  ['decisions', 'Technical decisions'],
+  ['conflict', 'Disagreement / conflict'],
+  ['feedback', 'Feedback'],
+  ['mistakes', 'Mistakes'],
+  ['leadership', 'Leadership'],
+  ['collaboration', 'Collaboration / stakeholders'],
+  ['delivery', 'Delivery / scope'],
+  ['reliability', 'Reliability / production'],
+  ['auth', 'Auth & integrations'],
+  ['applied-ai', 'Applied AI'],
+  ['reflection', 'Reflection / learning'],
+];
+
+/** An empty story field, or one that still holds its "(Fill in: …)" question. */
+export const isUnfilled = (v: string) => !v.trim() || v.trim().startsWith('(Fill in');
+
 export interface Story {
   id: string;
   title: string;
@@ -376,6 +404,8 @@ export interface Story {
   tradeoffs: string;
   outcome: string;
   tags: string[];
+  /** The job or project on the resume this was drafted from. */
+  resumeEntryId?: string;
   usedIn: { sessionId: string; questionId: string; ts: number }[];
   updatedAt: number;
 }
@@ -443,7 +473,9 @@ export interface GeneratedMeta {
   at: number;
   /** Title of the custom role this was written for. */
   roleTitle?: string;
-  by: 'web' | 'jd' | 'ai' | 'custom';
+  by: 'web' | 'jd' | 'ai' | 'custom' | 'resume' | 'notes';
+  /** Written from the user's own material; never mixed into normal rounds. */
+  source?: PracticeSource;
   company?: string;
   profileId?: string;
   basis: string;

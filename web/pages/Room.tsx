@@ -5,7 +5,7 @@ import { useRecognition, speak, stopSpeaking, synthesisSupported } from '../spee
 import { AnswerRecorder, recordingSupported } from '../recorder';
 import CodeText from '../components/CodeText';
 import type { Artifacts, GeneratedMeta, Language, RunResult, Story, Turn } from '../../shared/types';
-import { LANGUAGE_LABELS, roleLabel, ROUND_LABELS } from '../../shared/types';
+import { LANGUAGE_LABELS, roleLabel, ROUND_LABELS, roundLabel } from '../../shared/types';
 import CodeEditor from '../components/CodeEditor';
 import { DesignSections, SketchPad } from '../components/DesignPad';
 
@@ -248,7 +248,7 @@ export default function Room({ id }: { id: string }) {
   return (
     <>
       <div className="roombar">
-        <strong>{ROUND_LABELS[s.round]}</strong>
+        <strong>{roundLabel(s)}</strong>
         <span className="muted">{roleLabel(s)}</span>
         <span className={`badge ${s.mode === 'mock' ? 'accent' : 'info'}`}>{s.mode === 'mock' ? 'Mock' : 'Coaching'}</span>
         {s.isRetest && <span className="badge warn">Fresh retest — no hints</span>}
@@ -450,7 +450,7 @@ function Message({ t, onReplay }: { t: Turn; onReplay: () => void }) {
 export function SourceLine({ g }: { g: GeneratedMeta }) {
   return (
     <div className="source-line">
-      <span className="badge info">{g.by === 'web' ? 'From recent interview reports' : g.by === 'jd' ? 'From your JD' : g.by === 'custom' ? 'Your question' : 'AI-written'}</span>
+      <span className="badge info">{g.by === 'web' ? 'From recent interview reports' : g.by === 'jd' ? 'From your JD' : g.by === 'resume' ? 'From your resume' : g.by === 'notes' ? 'From your notes' : g.by === 'custom' ? 'Your question' : 'AI-written'}</span>
       <small className="muted">{g.basis}</small>
       {g.urls.slice(0, 3).map((u, i) => (
         <a key={u} href={u} target="_blank" rel="noreferrer noopener"><small>source {i + 1}</small></a>

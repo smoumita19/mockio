@@ -352,6 +352,83 @@ async function fakeAi(reply: (prompt: string) => unknown | Promise<unknown>) {
 const statusOf = async (method: string, url: string, body?: unknown) =>
   (await fetch(BASE + url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })).status;
 
+async function sourceChecks() {
+  const fact = (f = '', ask = '') => ({ fact: f, ask });
+  let broken = false;
+  let grade: any = {};
+  const ai = await fakeAi((p) => {
+    if (/STUDY TEXT/.test(p))
+      return { terms: ['Load balancer', 'Message queue', 'Read replica'].map((term) => ({ topic: 'Scaling', term, definition: `${term} is a building block that engineers use to keep a large system healthy and responsive.`, example: 'For instance, an online shop could use it to handle a very busy sale day.', exampleSource: 'pdf', question: `When would you add ${term} to a design?`, answer: `I would add ${term} when the measurements show that one machine is no longer enough, because it removes that limit directly. The main trade-off is more operational work, so I would start small, measure the effect, and remove it again if it did not help.`, pages: [1] })) };
+    if (/Draft one interview story/.test(p))
+      return { stories: [{ n: 0, title: 'Faster reports at Acme', situation: fact('Reports were slow.'), responsibility: fact('', 'Who else worked on it?'), decision: fact(), tradeoffs: fact(), outcome: fact('I made reports 75% faster.', 'How much faster were they?'), tags: ['delivery', 'nonsense'] }] };
+    if (/distinct interview question/.test(p)) {
+      if (broken) return { questions: [] };
+      const n = Number(p.match(/Write (\d+) distinct/)![1]);
+      const id = /STUDY NOTES/.test(p) ? 'notes-knowledge' : 'ownership';
+      return { questions: Array.from({ length: n }, (_, i) => ({ prompt: `Source question ${i}: how did this part work, and why?`, skills: [{ id, keywords: ['because'] }], difficulty: 2, nudge: 'n', outline: 'o', tags: [], basis: 'b', sourceUrls: [] })) };
+    }
+    if (/Grade the round/.test(p)) return grade;
+    return { action: 'next', text: '' };
+  });
+  const start = (source: unknown, b = {}) => call('POST', '/api/sessions', { role: 'backend', format: 'round', mode: 'mock', source, ...b });
+  const refused = (source: unknown) => statusOf('POST', '/api/sessions', { role: 'backend', format: 'round', mode: 'mock', source });
+
+  // Story drafts
+  ok((await statusOf('POST', '/api/stories/from-resume')) === 400 && (await refused({ kind: 'resume' })) === 400, 'story drafts and resume interviews need a resume');
+  const mine = await call('POST', '/api/stories', { title: 'My own story' });
+  await call('PUT', '/api/resume', { headline: 'Developer', skills: ['Python'], entries: [{ kind: 'job', title: 'Developer', org: 'Acme', points: ['Made reports 40% faster.'] }, { kind: 'project', title: 'Parcel Tracker', points: ['Built a tracker with Kafka.'] }, { kind: 'job', title: 'Intern', points: [] }] });
+  const d = await call('POST', '/api/stories/from-resume');
+  const st = d.stories.find((x: any) => x.title === 'Faster reports at Acme');
+  ok(d.added === 2 && st?.situation === 'Reports were slow.' && st.tags.join() === 'delivery', 'each job or project with details gets a story');
+  ok(st.responsibility === '(Fill in: Who else worked on it?)' && st.outcome === '(Fill in: How much faster were they?)', 'missing parts become questions, and a number that is not in the resume is dropped');
+  ok(d.stories.some((x: any) => x.title === 'Parcel Tracker' && x.situation === 'Built a tracker with Kafka.'), 'an entry the AI skipped still gets a simple draft');
+  ok(d.stories.some((x: any) => x.id === mine.id) && !d.stories.some((x: any) => x.title.startsWith('Example — ') && !x.usedIn.length), 'own stories are kept and untouched examples are removed');
+  ok((await statusOf('POST', '/api/stories/from-resume')) === 400 && (await call('GET', '/api/stories')).length === d.stories.length, 'a second run adds no duplicates');
+
+  // Resume interview
+  const r = await start({ kind: 'resume' });
+  ok(r.session.round === 'project' && r.session.source.kind === 'resume' && r.questions.length === 4 && r.questions.every((q: any) => q.generated.by === 'resume'), 'a resume interview asks only resume questions');
+  ok(/RESUME INTERVIEW|resume interview/.test(ai.prompts.find((p) => /Write 4 distinct/.test(p))!) && ai.prompts.some((p) => /Write 4 distinct/.test(p) && /Parcel Tracker/.test(p)), 'the question writer gets the resume');
+  await call('DELETE', `/api/sessions/${r.session.id}`);
+  const normal = await call('POST', '/api/sessions', { role: 'backend', round: 'project', format: 'round', mode: 'mock' });
+  ok(normal.questions.every((q: any) => !q.generated?.source) && !(await call('GET', '/api/questions/generated')).some((q: any) => q.generated?.source), 'resume questions stay out of normal interviews and the question list');
+  await call('DELETE', `/api/sessions/${normal.session.id}`);
+
+  // Notes interview
+  const f = await call('POST', '/api/notes/folders', { name: 'Interview me' });
+  ok((await refused({ kind: 'notes', folderId: f.id })) === 400 && (await refused({ kind: 'notes', folderId: 'nope' })) >= 400 && (await refused({ kind: 'other' })) === 400, 'empty folders, unknown folders and unknown kinds are refused');
+  await fetch(`${BASE}/api/notes/folders/${f.id}/pdfs?name=one.pdf`, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: new Uint8Array(makePdf([{ lines: ['This page is about building blocks of large systems.', 'It explains how large systems stay healthy when many people use them at once.', 'Each part has a cost, and a good design adds only what it needs.'] }])) });
+  for (let i = 0; i < 100 && !(await call('GET', `/api/notes/folders/${f.id}`)).docs.every((x: any) => x.status === 'ready'); i++) await new Promise((res) => setTimeout(res, 200));
+  const src = { kind: 'notes', folderId: f.id };
+  const n = await start(src);
+  ok(n.session.round === 'technical' && n.session.source.folderName === 'Interview me' && n.questions.length === 4 && ai.prompts.some((p) => /STUDY NOTES/.test(p) && /Read replica \(one\.pdf, page 1\)/.test(p)), 'a notes interview is written from the notes');
+  const q0 = n.questions[0].id;
+  grade = { summary: 'ok', signal: 'Lean no hire', technical: { score: 2, why: '' }, reasoning: { score: 2, why: '' }, clarity: { score: 3, why: '' }, perQuestion: [], nextActions: [], improvements: [{ skill: 'notes-knowledge', questionId: q0, missing: 'When not to use it', quote: 'x', steps: ['Practice'], drill: 'd' }] };
+  const end = await completeRound(n.session.id, () => 'I would add it when one machine is not enough.');
+  const item = (await call('GET', '/api/progress')).find((p: any) => end.session.feedback.createdProgressIds.includes(p.id));
+  ok(item?.skill === 'notes-knowledge' && item.source.folderId === f.id && item.freshAvailable, 'the weakness remembers its notes folder');
+  const retest = await call('POST', `/api/progress/${item.id}/start`, { kind: 'retest' });
+  ok(retest.session.source.folderId === f.id && retest.questions.length === 1 && retest.questions[0].id !== q0 && /STRUGGLED WITH THIS BEFORE/.test(ai.prompts.filter((p) => /distinct interview/.test(p)).at(-1)!), 'a retest asks a new question on the same notes');
+  await call('DELETE', `/api/sessions/${retest.session.id}`);
+  const again = await call('POST', `/api/sessions/${n.session.id}/retry`, { questionId: q0 });
+  ok(again.questions.length === 1 && again.questions[0].id === q0 && again.session.source.kind === 'notes', 'a question can be tried again');
+  await call('DELETE', `/api/sessions/${again.session.id}`);
+  broken = true;
+  const plain = await start(src, { format: 'drill' });
+  ok(plain.questions.length === 2 && plain.questions.every((q: any) => /^When would you add/.test(q.prompt)) && plain.session.turns.some((t: any) => /could not write questions/.test(t.text)), 'if the AI fails, the questions in the notes are used and the user is told');
+  await call('DELETE', `/api/sessions/${plain.session.id}`);
+  await ai.close();
+  const demo = await start({ kind: 'resume' });
+  ok(demo.questions.length === 4 && demo.questions.some((q: any) => /Parcel Tracker/.test(q.prompt)) && demo.questions.some((q: any) => /Developer at Acme/.test(q.prompt)), 'without AI, a resume interview covers each job and project');
+  const demoEnd = await completeRound(demo.session.id, () => 'I built the main part myself because it was the hardest.');
+  ok(!!demoEnd.session.feedback, 'and it can be finished and graded');
+
+  await call('DELETE', `/api/notes/folders/${f.id}`);
+  const gone = (await call('GET', '/api/progress')).find((p: any) => p.id === item.id);
+  ok(!gone.freshAvailable && (await statusOf('POST', `/api/progress/${item.id}/start`, { kind: 'drill' })) === 400 && (await call('GET', '/api/practice-next')).item?.id !== item.id, 'after the notes are deleted, their skill is not offered any more');
+  await call('DELETE', '/api/resume');
+}
+
 const SOLUTIONS: Record<string, { python: string; javascript: string }> = {
   'code-two-sum': {
     python: 'class Solution:\n    def twoSum(self, n, t):\n        m = {}\n        for i, x in enumerate(n):\n            if t - x in m: return [m[t - x], i]\n            m[x] = i\n',
@@ -919,9 +996,13 @@ async function main() {
   console.log('\n21. Quiz from notes (local fake AI, no cost)');
   await quizChecks();
 
-  // 22. Optional: one real Claude-backed drill.
+  // 22. Story drafts, resume interviews and notes interviews.
+  console.log('\n22. Stories from the resume, resume and notes interviews (local fake AI, no cost)');
+  await sourceChecks();
+
+  // 23. Optional: one real Claude-backed drill.
   if (process.env.E2E_AI) {
-    console.log('\n22. Claude-backed drill (uses your Claude plan)');
+    console.log('\n23. Claude-backed drill (uses your Claude plan)');
     await call('PUT', '/api/settings', { forceDemo: false });
     const a = await call('POST', '/api/sessions', { role: 'fde', round: 'technical', format: 'drill', mode: 'mock' });
     ok(!a.session.demo, 'session is AI-backed');
@@ -932,7 +1013,7 @@ async function main() {
     const aEnd = await completeRound(a.session.id, () => 'I would validate the token issuer, audience and expiry, and map app roles to RBAC permissions.', 6);
     ok(aEnd.session.feedback.source === 'ai', `graded by Claude: ${aEnd.session.feedback.signal} — ${aEnd.session.feedback.summary}`);
 
-    console.log('\n23. Fresh questions from a web search (uses your Claude plan)');
+    console.log('\n24. Fresh questions from a web search (uses your Claude plan)');
     const f = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock', fresh: true, company: 'Stripe' });
     const g = f.current?.generated;
     ok(f.session.fresh && g && f.session.plan[0].startsWith('g'), `generated: "${f.current?.prompt.slice(0, 100)}" — ${g?.basis} (${g?.urls.length} source(s))`);
@@ -941,7 +1022,7 @@ async function main() {
     await call('DELETE', `/api/sessions/${f.session.id}`);
 
     if (process.env.E2E_AI_CODING) {
-      console.log('\n24. Generated coding problem validated against a reference solution');
+      console.log('\n25. Generated coding problem validated against a reference solution');
       const r = await call('POST', '/api/questions/generate', { role: 'sde2', round: 'coding', count: 1, web: false });
       const q = (await call('GET', '/api/questions/generated')).find((x: any) => x.id === r.ids[0]);
       ok(q?.generated?.validated?.length > 0, `"${q?.prompt.slice(0, 80)}" — tested in ${q?.generated?.validated?.join(', ')}`);
