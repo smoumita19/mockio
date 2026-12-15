@@ -12,7 +12,8 @@
     "build": "vite build",
     "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit -p .",
-    "e2e": "tsx scripts/e2e-api.ts"
+    "e2e": "tsx scripts/e2e-api.ts",
+    "check:study": "tsx scripts/check-study-sources.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

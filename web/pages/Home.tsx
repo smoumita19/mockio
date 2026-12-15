@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { api, go, type LoopSuggestion, type NoteFolderSummary, type PracticeNext, type ReviewQueue, type SessionSummary } from '../api';
+import { api, go, type LoopSuggestion, type NoteFolderSummary, type PracticeNext, type ReviewQueue, type SessionSummary, type StartSource } from '../api';
 import { useApp } from '../main';
 import type { CustomRole, Loop, LoopRound, Mode, Profile, Resume, Role, RoundType } from '../../shared/types';
 import { LEVEL_LABELS, ROLE_LABELS, ROLE_ROUNDS, ROLES, ROUND_LABELS, roleLabel, roundLabel } from '../../shared/types';
 import CustomRoleEditor from '../components/CustomRoleEditor';
+import Segmented from '../components/Segmented';
 
 const BLURBS: Record<Exclude<Role, 'custom'>, string> = {
   fresher: 'Programming basics, OOP, data structures, SQL, web basics, easy coding, college projects',
@@ -138,7 +139,7 @@ export default function Home({ kind: wantedKind, folderId }: { kind?: string; fo
     }
   };
 
-  const startSource = async (source: { kind: 'resume' } | { kind: 'notes'; folderId: string }) => {
+  const startSource = async (source: StartSource) => {
     setBusy(true);
     setErr('');
     try {
@@ -179,23 +180,16 @@ export default function Home({ kind: wantedKind, folderId }: { kind?: string; fo
     <div className="grid2">
       <div className="field">
         <label>Length</label>
-        <div className="seg">
-          {((loop ? ['drill', 'round', 'loop'] : ['drill', 'round']) as Format[]).map((f) => {
-            const on = format === f || (!loop && f === 'round' && format === 'loop');
-            return (
-              <button key={f} className={on ? 'on' : ''} aria-pressed={on} onClick={() => setFormat(f)}>
-                {f === 'drill' ? 'Short (15 min)' : f === 'round' ? (loop ? 'Full round' : 'Full (40 min)') : 'Several rounds'}
-              </button>
-            );
-          })}
-        </div>
+        <Segmented<Format>
+          label="Length"
+          options={[['drill', 'Short (15 min)'], ['round', loop ? 'Full round' : 'Full (40 min)'], ...(loop ? [['loop', 'Several rounds'] as [Format, string]] : [])]}
+          value={!loop && format === 'loop' ? 'round' : format}
+          onChange={setFormat}
+        />
       </div>
       <div className="field">
         <label>Mode</label>
-        <div className="seg">
-          <button className={mode === 'mock' ? 'on' : ''} aria-pressed={mode === 'mock'} onClick={() => setMode('mock')}>Mock</button>
-          <button className={mode === 'coaching' ? 'on' : ''} aria-pressed={mode === 'coaching'} onClick={() => setMode('coaching')}>Coaching</button>
-        </div>
+        <Segmented<Mode> label="Mode" options={[['mock', 'Mock'], ['coaching', 'Coaching']]} value={mode} onChange={setMode} />
         <small className="muted" style={{ display: 'block', marginTop: 4 }}>{mode === 'mock' ? 'Like the real thing: no help, feedback at the end.' : 'Ask for hints as you go.'}</small>
       </div>
     </div>
@@ -283,11 +277,7 @@ export default function Home({ kind: wantedKind, folderId }: { kind?: string; fo
         {format !== 'loop' ? (
           <div className="field">
             <label>Round</label>
-            <div className="seg">
-              {ROLE_ROUNDS[role].map((r) => (
-                <button key={r} className={round === r ? 'on' : ''} onClick={() => setRound(r)}>{ROUND_LABELS[r]}</button>
-              ))}
-            </div>
+            <Segmented label="Round" options={ROLE_ROUNDS[role].map((r) => [r, ROUND_LABELS[r]])} value={round} onChange={setRound} />
           </div>
         ) : (
           <div className="field">
@@ -412,10 +402,7 @@ export default function Home({ kind: wantedKind, folderId }: { kind?: string; fo
               </div>
               <div className="field">
                 <label>Practice as</label>
-                <div className="seg">
-                  <button className={notesMode === 'quiz' ? 'on' : ''} aria-pressed={notesMode === 'quiz'} onClick={() => setNotesMode('quiz')}>Quiz</button>
-                  <button className={notesMode === 'interview' ? 'on' : ''} aria-pressed={notesMode === 'interview'} onClick={() => setNotesMode('interview')}>Mock interview</button>
-                </div>
+                <Segmented<typeof notesMode> label="Kind of practice" options={[['quiz', 'Quiz'], ['interview', 'Mock interview']]} value={notesMode} onChange={setNotesMode} />
                 <small className="muted" style={{ display: 'block', marginTop: 4 }}>{notesMode === 'quiz' ? 'Multiple choice and short answers, checked one at a time.' : 'Explain the topics aloud, with follow-up questions.'}</small>
               </div>
             </div>

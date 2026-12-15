@@ -176,8 +176,8 @@ export function roundForSkill(role: RoleRef, skill: string, preferred?: RoundTyp
   return order.find(has) || preferred || 'technical';
 }
 
-/** Questions about deleted notes cannot be asked any more. */
-export const canPractice = (item: ProgressItem) => item.skill !== 'notes-knowledge' || (!!item.source && sourceAvailable(item.source));
+/** Questions about deleted notes or removed Study Hub questions cannot be asked any more. */
+export const canPractice = (item: ProgressItem) => !['notes-knowledge', 'study-knowledge'].includes(item.skill) || (!!item.source && sourceAvailable(item.source));
 
 export function hasFreshQuestion(item: ProgressItem): boolean {
   if (item.source && sourceAvailable(item.source)) return true;

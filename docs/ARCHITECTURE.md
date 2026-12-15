@@ -88,17 +88,20 @@ Everything except the optional web search stays on the machine. The server liste
 | `server/pdf.ts` | Text per page from a PDF, with OCR for scanned pages. |
 | `server/engine/notesChat.ts` | Chat about a folder: picks passages, asks the model, checks its sources. |
 | `server/engine/quiz.ts` | Quizzes from a folder: picks terms, writes and grades questions, schedules missed terms. |
-| `server/engine/sources.ts` | Interviews on the resume or a notes folder: material for the question writer, and simple questions without AI. |
+| `server/engine/sources.ts` | Interviews on the resume, a notes folder or Study Hub questions: material for the question writer, and questions that need no AI. |
+| `server/engine/study.ts` | Study Hub: confidence and review dates, imports with duplicate checks, and interviews on its questions. Never calls an AI. |
 | `server/engine/stories.ts` | Story bank drafts from the resume. |
 | `server/engine/roles.ts` | Custom role cleaning, which bank questions fit a role, and the job and level instructions for prompts. |
 | `server/notesPdf.ts` | Notes and chat as PDF downloads. |
+| `shared/studySearch.ts` | Study Hub search and filters, run in the browser. |
 | `shared/markdown.ts` | Parses the Markdown subset used in chat answers, for the page and the PDF. |
 | `server/excel.ts` | Builds the folder workbook and merges duplicate terms. |
 | `server/codeRunner.ts` | Runs Java, Python and JavaScript solutions against a problem's tests. |
 | `server/whisper.ts` | Finds the local whisper.cpp build and transcribes recordings. |
-| `server/content/` | Seeded data: `questions.ts` and `questionsByRole.ts` (bank and customer briefs), `skills.ts` (rubric taxonomy), `coding.ts` and `codingByRole.ts` (problems and tests), `profiles.ts` (interview styles), `stories.ts` (starter stories). |
+| `server/content/` | Seeded data: `questions.ts` and `questionsByRole.ts` (bank and customer briefs), `skills.ts` (rubric taxonomy), `coding.ts` and `codingByRole.ts` (problems and tests), `profiles.ts` (interview styles), `stories.ts` (starter stories), `study/` (Study Hub questions as Markdown) and `studyFiles.ts` (reads them). |
 | `web/` | React UI built with Vite. `pages/` has one file per screen; `components/` has the code editor, design pad and trend charts; `api.ts` is the typed API client. |
 | `scripts/e2e-api.ts` | End-to-end API test that starts the real server against a throwaway data folder. |
+| `scripts/check-study-sources.ts` | Checks that every Study Hub source opens and contains the statements it is cited for. |
 | `scripts/setup-whisper.sh` | One-time build of whisper.cpp and model download into `tools/`. |
 
 Git ignores `data/`, `dist/`, `tools/` and `node_modules/`.
@@ -352,6 +355,8 @@ The browser measures timing and pitch itself, because Whisper's word timings wer
 | `notefolders`, `notes` | Notes folders, and one record per PDF with its status and terms | `notes.ts` |
 | `notechats` | One conversation per notes folder, with sources | `notesChat.ts` |
 | `quizzes` | Quizzes with questions, solutions and results | `quiz.ts` |
+| `studyquestions` | Imported Study Hub questions (built-in ones stay in `server/content/study/`) | `study.ts` |
+| `studyprogress` | Per question: confidence, bookmark, attempts, passes and due date | `study.ts` |
 | `problems` | AI-generated coding problems with their test spec and validated languages | `generate.ts` |
 
 Every other module goes through the store's `get`, `put`, `all` and `remove` functions. Moving to SQLite or Postgres would mean replacing `store.ts`, plus a one-time import of `db.json`.
@@ -372,6 +377,18 @@ flowchart LR
 ```
 
 With an interview date set, no interval is longer than half the days left, so every skill gets another look first. "Practice next" scores items by status, how overdue they are, the target role and the job description.
+
+## Study Hub
+
+Each file in `server/content/study/<technology>/` is one topic. Its header names the technology, the topic and the date it was checked. Each `#` heading is a question with a few fields and `##` sections. Folder and file names only set the order, so a new technology needs no code. A question with a missing field is logged and left out. The `check:` line lists statements that must appear in the question's sources, and `npm run check:study` verifies them online.
+
+The browser loads the whole bank once and searches it locally. Opening a question stores nothing. Progress changes when the user rates an answer, sets a confidence level, or finishes an interview:
+
+- A pass counts if it is the first one since a miss, or if a review is due. It moves the question up one box on the schedule above.
+- Three counted passes give "mastered". It cannot be set by hand, and a miss removes it.
+- Interviews change the schedule only when an AI graded them. Keyword grading is recorded but not trusted.
+
+An interview on the Study Hub is a `PracticeSource` of kind `study`. Its questions are asked as written, so starting one needs no AI. They use the rubric skill `study-knowledge` with the question's own keywords.
 
 ## Request flow example: answering a question
 
@@ -398,13 +415,13 @@ sequenceDiagram
 
 ## Frontend
 
-The UI is a small React app with hash routing in `web/main.tsx`. Its routes are `#/`, `#/session/:id`, `#/review/:id`, `#/progress`, `#/progress/trends`, `#/notes`, `#/notes/:id`, `#/notes/:id/ask`, `#/notes/:id/quiz`, `#/practice/resume`, `#/practice/notes/:id`, `#/profile`, `#/profile/stories` (also `#/stories`) and `#/settings`. A context provider holds the AI status, Whisper status and settings. All server calls go through `web/api.ts`, which reuses the types from `shared/types.ts`, so the API contract is checked at compile time on both sides.
+The UI is a small React app with hash routing in `web/main.tsx`. Its routes are `#/`, `#/session/:id`, `#/review/:id`, `#/progress`, `#/progress/trends`, `#/study`, `#/study/:id`, `#/notes`, `#/notes/:id`, `#/notes/:id/ask`, `#/notes/:id/quiz`, `#/practice/resume`, `#/practice/notes/:id`, `#/profile`, `#/profile/stories` (also `#/stories`) and `#/settings`. A context provider holds the AI status, Whisper status and settings. All server calls go through `web/api.ts`, which reuses the types from `shared/types.ts`, so the API contract is checked at compile time on both sides.
 
 Trend charts are hand-written SVG in `web/components/Trends.tsx`, with no chart library. Colours come from CSS variables in `web/styles.css` with separate light and dark values.
 
 ## Testing
 
-`npm run e2e` builds nothing itself; run `npm run build` first. It starts the real server against a temporary data folder in demo mode and exercises every route: every role and round, both modes, all three code runners, loops, partial rounds, recordings, profiles, JD suggestions, spaced repetition, trends, model answers and retries. With `E2E_AI=1` it also runs a real Claude drill and a web-searched fresh question; with `E2E_AI_CODING=1` it generates and validates a coding problem. Those two options use your Claude plan.
+`npm run e2e` builds nothing itself; run `npm run build` first. It starts the real server against a temporary data folder in demo mode and exercises every route: every role and round, both modes, all three code runners, loops, partial rounds, recordings, profiles, JD suggestions, spaced repetition, trends, model answers, retries and the Study Hub. With `E2E_AI=1` it also runs a real Claude drill and a web-searched fresh question; with `E2E_AI_CODING=1` it generates and validates a coding problem. Those two options use your Claude plan.
 
 `npm run typecheck` checks the server, the UI and the shared types together.
 

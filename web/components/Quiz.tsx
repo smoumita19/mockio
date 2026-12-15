@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useApp } from '../main';
 import CodeText from './CodeText';
+import Segmented from './Segmented';
 import type { NoteDoc, Quiz, QuizOverview, QuizQuestion, QuizVerdict } from '../../shared/types';
 
 const COUNTS = [5, 10, 20];
@@ -110,9 +111,7 @@ export default function QuizPanel({ folderId, docs }: { folderId: string; docs: 
         <div className="grid2" style={{ gap: '0 1rem' }}>
           <div className="field">
             <label>Questions</label>
-            <div className="seg">
-              {COUNTS.map((n) => <button key={n} className={count === n ? 'on' : ''} aria-pressed={count === n} onClick={() => setCount(n)}>{n}</button>)}
-            </div>
+            <Segmented label="Number of questions" options={COUNTS.map((n) => [n, String(n)])} value={count} onChange={setCount} />
             {!docId && info.terms < count && <small className="muted" style={{ display: 'block', marginTop: 4 }}>This folder has {plural(info.terms, 'term')}, so you will get {info.terms}.</small>}
           </div>
           {ready.length > 1 && (

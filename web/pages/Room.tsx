@@ -450,7 +450,7 @@ function Message({ t, onReplay }: { t: Turn; onReplay: () => void }) {
 export function SourceLine({ g }: { g: GeneratedMeta }) {
   return (
     <div className="source-line">
-      <span className="badge info">{g.by === 'web' ? 'From recent interview reports' : g.by === 'jd' ? 'From your JD' : g.by === 'resume' ? 'From your resume' : g.by === 'notes' ? 'From your notes' : g.by === 'custom' ? 'Your question' : 'AI-written'}</span>
+      <span className="badge info">{g.by === 'web' ? 'From recent interview reports' : g.by === 'jd' ? 'From your JD' : g.by === 'resume' ? 'From your resume' : g.by === 'notes' ? 'From your notes' : g.by === 'study' ? 'From the Study Hub' : g.by === 'custom' ? 'Your question' : 'AI-written'}</span>
       <small className="muted">{g.basis}</small>
       {g.urls.slice(0, 3).map((u, i) => (
         <a key={u} href={u} target="_blank" rel="noreferrer noopener"><small>source {i + 1}</small></a>

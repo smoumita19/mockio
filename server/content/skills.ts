@@ -293,6 +293,12 @@ export const SKILLS: Record<string, Skill> = Object.fromEntries(
       'Can you explain how that works, and when you would not use it?',
       'Open the notes on this topic, close them again, and explain it aloud in five sentences with one example.'),
 
+    // Interviews on Study Hub questions; each question adds its own keywords
+    s('study-knowledge', 'Study Hub knowledge', 'domain',
+      [],
+      'Can you go one level deeper on how that works internally?',
+      'Open the question in the Study Hub, use "Test myself", and explain it aloud before you reveal the answer.'),
+
     // Any role the user describes
     s('role-knowledge', 'Core knowledge for the role', 'domain',
       ['because', 'for example', 'in practice', 'depends', 'typically', 'when'],

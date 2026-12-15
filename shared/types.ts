@@ -69,12 +69,15 @@ export const ROUND_LABELS: Record<RoundType, string> = {
   customer: 'Customer simulation',
 };
 
-/** What an interview is about, when it is not a normal round: the user's resume or a notes folder. */
-export type PracticeSource = { kind: 'resume' } | { kind: 'notes'; folderId: string; folderName: string };
+/** What an interview is about, when it is not a normal round: the user's resume, a notes folder or Study Hub questions. */
+export type PracticeSource =
+  | { kind: 'resume' }
+  | { kind: 'notes'; folderId: string; folderName: string }
+  | { kind: 'study'; questionIds: string[]; label: string };
 
 /** The name of a round or session as shown to the user. */
 export const roundLabel = (s: { round: RoundType; source?: PracticeSource }): string =>
-  s.source?.kind === 'resume' ? 'Resume interview' : s.source?.kind === 'notes' ? `Interview on ${s.source.folderName}` : ROUND_LABELS[s.round];
+  s.source?.kind === 'resume' ? 'Resume interview' : s.source?.kind === 'notes' ? `Interview on ${s.source.folderName}` : s.source?.kind === 'study' ? `Study interview: ${s.source.label}` : ROUND_LABELS[s.round];
 
 export const STATUS_LABELS: Record<SelfStatus, string> = {
   needs_work: 'Needs work',
@@ -473,7 +476,9 @@ export interface GeneratedMeta {
   at: number;
   /** Title of the custom role this was written for. */
   roleTitle?: string;
-  by: 'web' | 'jd' | 'ai' | 'custom' | 'resume' | 'notes';
+  by: 'web' | 'jd' | 'ai' | 'custom' | 'resume' | 'notes' | 'study';
+  /** The Study Hub question this is asked from. */
+  studyId?: string;
   /** Written from the user's own material; never mixed into normal rounds. */
   source?: PracticeSource;
   company?: string;
@@ -695,4 +700,93 @@ export interface QuizOverview {
   nextDueAt?: number;
   current: Quiz | null;
   history: { id: string; at: number; right: number; partly: number; answered: number }[];
+}
+
+// ── Study Hub ──────────────────────────────────────────────────────────
+export type StudyLevel = 'junior' | 'mid' | 'senior';
+export type StudyType = 'concept' | 'comparison' | 'scenario';
+
+/**
+ * Where the content stands. 'checked': written by AI and checked against the listed sources.
+ * 'unchecked': imported, and nobody has checked it. The user's own check is in StudyProgress.
+ */
+export type StudyVerification = 'checked' | 'unchecked';
+
+export interface StudyQuestion {
+  id: string;
+  technology: string;
+  topic: string;
+  subtopic: string;
+  type: StudyType;
+  difficulty: 1 | 2 | 3;
+  levels: StudyLevel[];
+  question: string;
+  /** Short enough to say aloud. The long fields below use the Markdown subset in shared/markdown.ts. */
+  answer: string;
+  simple?: string;
+  internals?: string;
+  example?: string;
+  code?: string;
+  pros: string[];
+  cons: string[];
+  alternatives?: string;
+  mistakes: string[];
+  followUps: { question: string; answer: string }[];
+  /** Words a good answer contains; used to grade interviews without AI, and by search. */
+  keywords: string[];
+  sources: { title: string; url: string }[];
+  verification: StudyVerification;
+  /** Date (YYYY-MM-DD) the content was last checked against its sources. */
+  checkedOn?: string;
+  origin: 'built-in' | 'import';
+}
+
+/** 'mastered' is never chosen by the user: it is earned by passing reviews. */
+export type StudyConfidence = 'not_started' | 'learning' | 'needs_revision' | 'confident' | 'mastered';
+
+export const CONFIDENCE_LABELS: Record<StudyConfidence, string> = {
+  not_started: 'Not started',
+  learning: 'Learning',
+  needs_revision: 'Needs revision',
+  confident: 'Confident',
+  mastered: 'Mastered',
+};
+
+/** Passed reviews needed for 'mastered'. */
+export const MASTERY_PASSES = 3;
+/** What the user can choose; "mastered" has to be earned. */
+export const CONFIDENCE_CHOICES: StudyConfidence[] = ['not_started', 'learning', 'needs_revision', 'confident'];
+export const DIFFICULTY_LABELS: Record<StudyQuestion['difficulty'], string> = { 1: 'Easy', 2: 'Medium', 3: 'Hard' };
+export const STUDY_LEVEL_LABELS: Record<StudyLevel, string> = { junior: 'Junior', mid: 'Mid-level', senior: 'Senior' };
+export const STUDY_TYPE_LABELS: Record<StudyType, string> = { concept: 'Concept', comparison: 'Comparison', scenario: 'Scenario' };
+
+export interface StudyAttempt {
+  ts: number;
+  result: QuizVerdict;
+  /** 'recall' is the user's own rating after answering from memory. */
+  via: 'recall' | 'interview';
+  sessionId?: string;
+  /** False when it did not move the schedule: extra practice, or an interview graded without AI. */
+  counted: boolean;
+}
+
+/** What the user has done with one question (same id as the question). Reading it records nothing. */
+export interface StudyProgress {
+  id: string;
+  confidence: StudyConfidence;
+  bookmarked?: boolean;
+  /** When the user marked the content as checked by themselves. */
+  verifiedAt?: number;
+  attempts: StudyAttempt[];
+  /** Counted passes since the last miss. */
+  passes: number;
+  box?: number;
+  dueAt?: number;
+  lastStudiedAt?: number;
+}
+
+export interface StudyImportResult {
+  added: number;
+  duplicates: { row: number; question: string; sameAs: string; exact: boolean }[];
+  invalid: { row: number; question: string; errors: string[] }[];
 }

@@ -9,6 +9,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { createCanvas, PDFDocument } from '@napi-rs/canvas';
 import { readPdf } from '../server/pdf.js';
+import { loadStudyFiles, parseStudyFile } from '../server/content/studyFiles.js';
+import { filterStudy, NO_FILTER } from '../shared/studySearch.js';
 
 const PORT = 5299;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -351,6 +353,123 @@ async function fakeAi(reply: (prompt: string) => unknown | Promise<unknown>) {
 }
 const statusOf = async (method: string, url: string, body?: unknown) =>
   (await fetch(BASE + url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })).status;
+
+async function studyChecks() {
+  const file = loadStudyFiles();
+  ok(!file.problems.length && file.questions.length > 100, `${file.questions.length} built-in questions load with no problems${file.problems.length ? ': ' + file.problems.join(' | ') : ''}`);
+  ok(file.questions.every((q) => q.answer.length > 150 && q.followUps.length >= 2 && q.sources.length && q.keywords.length >= 4 && q.checkedOn), 'each has an answer, follow-ups with answers, sources, keywords and a check date');
+  const broken = parseStudyFile('---\ntechnology: T\ntopic: P\n---\n# No id\nsources: [x](https://x.example)\n## Answer\nHi\n# Fenced\nid: fenced\nsources: [x](https://x.example)\n## Answer\nHi\n## Code\n```\n# not a heading\n```\n');
+  ok(broken.problems.length === 1 && /bad id/.test(broken.problems[0]) && broken.questions[0].code === '# not a heading', 'a broken question is reported and left out; "#" inside code is not a heading');
+
+  // Search and filters (the same code runs in the browser)
+  const { questions } = await call('GET', '/api/study');
+  const find = (f: object, progress = {}) => filterStudy(questions, progress, { ...NO_FILTER, ...f });
+  ok(find({ text: 'hashmap internally' })[0].id === 'hashmap-internals' && find({ text: 'n+1' })[0].id === 'n-plus-one' && find({ text: '@Transactional' })[0].topic.length > 0 && !find({ text: 'zzqx' }).length, 'search puts the best match first');
+  ok(find({ text: 'transactional not working same class' })[0]?.id === 'self-invocation' && find({ text: 'how to fix slow tests' })[0]?.id === 'slow-tests', 'a question typed in plain words finds the right one');
+  ok(find({ technology: 'Core Java', topic: 'Collections', difficulty: '3' }).every((q) => q.topic === 'Collections' && q.difficulty === 3) && find({ type: 'scenario' }).every((q) => q.type === 'scenario') && find({ level: 'junior' }).length < questions.length, 'filters combine');
+
+  // Confidence, bookmarks and reviews
+  const id = 'hashmap-internals';
+  const url = `/api/study/questions/${id}`;
+  const mine = async () => (await call('GET', '/api/study')).progress[id];
+  ok((await mine()) === undefined, 'a question that was only loaded has no progress');
+  ok((await statusOf('PUT', url, { confidence: 'mastered' })) === 400 && (await statusOf('PUT', url, { confidence: 'x' })) === 400 && (await statusOf('POST', `${url}/attempt`, { result: 'x' })) === 400 && (await statusOf('POST', '/api/study/questions/nope/attempt', { result: 'right' })) === 400, '"mastered" cannot be chosen, and bad values and unknown questions are refused');
+  await call('PUT', url, { bookmarked: true });
+  let p = await call('POST', `${url}/attempt`, { result: 'right' });
+  ok(p.confidence === 'learning' && p.passes === 1 && p.dueAt > Date.now() + 2 * 86400000 && p.bookmarked, 'a first pass schedules a review in days, and the bookmark is kept');
+  p = await call('POST', `${url}/attempt`, { result: 'right' });
+  ok(p.passes === 1 && p.attempts.length === 2 && !p.attempts[1].counted, 'passing again before the review is due does not count towards mastery');
+  const later = async () => {
+    await stopServer();
+    const f = path.join(DATA, 'db.json');
+    const db = JSON.parse(fs.readFileSync(f, 'utf8'));
+    db.studyprogress[id].dueAt = Date.now() - 1000;
+    fs.writeFileSync(f, JSON.stringify(db));
+    await startServer();
+  };
+  await later();
+  ok((await mine()).bookmarked && (await mine()).attempts.length === 2, 'progress survives a restart');
+  ok(find({ status: 'due' }, { [id]: await mine() }).map((q) => q.id).join() === id, 'the due filter finds it');
+  ok((await call('POST', `${url}/attempt`, { result: 'right' })).confidence === 'confident', 'a second pass on a due review gives "confident"');
+  await later();
+  ok((await call('POST', `${url}/attempt`, { result: 'right' })).confidence === 'mastered', 'a third gives "mastered"');
+  p = await call('POST', `${url}/attempt`, { result: 'wrong' });
+  ok(p.confidence === 'needs_revision' && p.passes === 0 && p.dueAt < Date.now() + 2 * 86400000, 'a miss takes it away and brings the question back tomorrow');
+
+  // Import
+  const imp = (b: object) => call('POST', '/api/study/import', b);
+  const csv = '﻿Technology,Topic,Question,Answer,Difficulty,Follow-ups,Sources\r\n'
+    + 'Kafka,Basics,"What is a ""partition"", and why does it matter?","It splits a topic, so consumers\ncan share the work.",easy,What is a key? :: It chooses the partition.,https://kafka.apache.org/documentation/\r\n'
+    + 'Kafka,Basics,What is a consumer group?,,easy,,\r\n'
+    + 'Kafka,Basics,How is ordering kept?,Per partition only.,extreme,,\r\n'
+    + 'Kafka,Basics,Is this link safe?,No.,easy,,javascript:alert(1)\r\n'
+    + 'Core Java,Collections,How does HashMap work internally?,Copy.,easy,,\r\n'
+    + 'Core Java,Collections,Explain how HashMap works internally in Java,Copy.,easy,,\r\n'
+    + 'Kafka,Basics,"What is a partition and why does it matter",Again.,easy,,\r\n';
+  const dry = await imp({ format: 'csv', text: csv, dryRun: true });
+  ok(dry.added === 1 && (await call('GET', '/api/study')).questions.length === questions.length, 'a check of the file saves nothing');
+  const r = await imp({ format: 'csv', text: csv });
+  ok(r.added === 1 && r.invalid.map((x: any) => x.row).join() === '3,4,5' && /Missing answer/.test(r.invalid[0].errors[0]) && /not a web address/.test(r.invalid[2].errors[0]), 'invalid rows are listed with the reason, including an unsafe link');
+  ok(r.duplicates.map((x: any) => `${x.row}:${x.exact}`).join() === '6:true,7:false,8:true', 'exact and close duplicates are found, also inside the file');
+  const added = (await call('GET', '/api/study')).questions.find((q: any) => q.origin === 'import');
+  ok(added.question === 'What is a "partition", and why does it matter?' && added.answer.includes('\n') && added.followUps[0].answer === 'It chooses the partition.' && added.verification === 'unchecked', 'quotes, line breaks and follow-ups are read, and imports are marked as not checked');
+  ok((await imp({ format: 'csv', text: csv })).added === 0, 'importing the same file twice adds nothing');
+  const j = await imp({ format: 'json', text: JSON.stringify({ questions: [{ technology: 'Kafka', topic: 'Basics', question: 'What does acks=all guarantee?', answer: 'All in-sync replicas have the record.', verification: 'checked', origin: 'built-in' }, 'text', null] }) });
+  const fromJson = (await call('GET', '/api/study')).questions.find((q: any) => /acks/.test(q.question));
+  ok(j.added === 1 && j.invalid.length === 2 && fromJson.verification === 'unchecked' && fromJson.origin === 'import', 'JSON works too, and a file cannot claim to be checked');
+  ok((await statusOf('POST', '/api/study/import', { format: 'json', text: '{oops' })) === 400 && (await statusOf('POST', '/api/study/import', { format: 'csv', text: 'a,b\n1,2' })) === 400 && (await statusOf('POST', '/api/study/import', { format: 'csv', text: '' })) === 400, 'files that cannot be read are refused');
+  ok((await statusOf('DELETE', url)) === 400 && !!(await call('DELETE', `/api/study/questions/${fromJson.id}`)).ok, 'imported questions can be deleted, built-in ones cannot');
+
+  // Interviews
+  const start = (questionIds: string[], b = {}) => call('POST', '/api/sessions', { role: 'backend', format: 'drill', mode: 'mock', source: { kind: 'study', questionIds, label: 'Collections' }, ...b });
+  ok((await statusOf('POST', '/api/sessions', { role: 'backend', format: 'drill', mode: 'mock', source: { kind: 'study', questionIds: ['nope'] } })) === 400, 'an interview needs at least one known question');
+  const before = JSON.stringify((await call('GET', '/api/study')).progress['lru-cache'] || null);
+  const demo = await start(['lru-cache']);
+  ok(demo.questions.length === 1 && demo.questions[0].prompt === questions.find((q: any) => q.id === 'lru-cache').question && demo.current.generated.by === 'study', 'the interview asks the Study Hub question as it is written');
+  const demoEnd = await completeRound(demo.session.id, () => 'I use a LinkedHashMap in access order because it is simple, and the trade-off is locking.');
+  const demoP = (await call('GET', '/api/study')).progress['lru-cache'];
+  ok(before === 'null' && !!demoEnd.session.feedback && demoP.attempts.length === 1 && !demoP.attempts[0].counted && demoP.confidence === 'not_started', 'a result graded without AI is recorded but does not change confidence');
+
+  let met = true;
+  const ai = await fakeAi((t) => {
+    if (!/Grade the round/.test(t)) return { action: 'next', text: '' };
+    const qid = t.match(/study-[a-z0-9-]+/)![0];
+    const points = ['study-knowledge', 'tradeoffs'].map((skill) => ({ skill, met, evidence: 'x' }));
+    return { summary: 'ok', signal: 'Lean hire', technical: { score: 3, why: '' }, reasoning: { score: 3, why: '' }, clarity: { score: 3, why: '' }, perQuestion: [{ questionId: qid, points, wentWell: '', modelAnswer: 'm' }], nextActions: [], improvements: met ? [] : [{ skill: 'study-knowledge', questionId: qid, missing: 'Lock order', quote: 'x', steps: ['Read'], drill: 'd' }] };
+  });
+  const asked = ai.prompts.length;
+  const good = await start(['deadlock']);
+  ok(ai.prompts.length === asked && good.questions.length === 1, 'starting it needs no AI request');
+  await completeRound(good.session.id, () => 'Two threads each hold a lock the other needs. I take locks in a fixed order.');
+  let d = (await call('GET', '/api/study')).progress.deadlock;
+  ok(d.passes === 1 && d.attempts[0].via === 'interview' && d.attempts[0].counted && d.dueAt > Date.now(), 'a good answer graded by AI counts as a pass');
+  met = false;
+  const badRound = await start(['deadlock']);
+  const badEnd = await completeRound(badRound.session.id, () => 'I am not sure.');
+  d = (await call('GET', '/api/study')).progress.deadlock;
+  ok(d.confidence === 'needs_revision' && d.passes === 0, 'a missed question needs revision');
+  await call('POST', `/api/sessions/${badRound.session.id}/regrade`);
+  ok((await call('GET', '/api/study')).progress.deadlock.attempts.length === d.attempts.length, 're-grading does not add a second attempt');
+  const item = (await call('GET', '/api/progress')).find((x: any) => badEnd.session.feedback.createdProgressIds.includes(x.id) && x.skill === 'study-knowledge');
+  ok(item?.source.kind === 'study' && item.freshAvailable, 'the weakness is on the Progress page with its questions');
+  const retest = await call('POST', `/api/progress/${item.id}/start`, { kind: 'retest' });
+  ok(retest.questions[0].id === 'study-deadlock', 'and it can be retested there');
+  await call('DELETE', `/api/sessions/${retest.session.id}`);
+  await ai.close();
+  const picked = await start(['deadlock', 'records', 'optional-usage', 'volatile'], { format: 'drill' });
+  ok(picked.questions.length === 2 && picked.questions[0].id === 'study-deadlock', 'the question that needs revision is asked first');
+  await call('DELETE', `/api/sessions/${picked.session.id}`);
+  const normal = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'round', mode: 'mock' });
+  ok(normal.questions.every((q: any) => !q.generated?.studyId), 'Study Hub questions stay out of normal interviews');
+  await call('DELETE', `/api/sessions/${normal.session.id}`);
+
+  // Backup
+  const backup = await call('GET', '/api/export');
+  await call('PUT', url, { confidence: 'not_started' });
+  await call('POST', '/api/import', backup);
+  const after = await call('GET', '/api/study');
+  ok(after.progress[id].confidence === 'needs_revision' && after.questions.some((q: any) => q.id === added.id), 'a backup includes imported questions and progress');
+}
 
 async function sourceChecks() {
   const fact = (f = '', ask = '') => ({ fact: f, ask });
@@ -1000,9 +1119,13 @@ async function main() {
   console.log('\n22. Stories from the resume, resume and notes interviews (local fake AI, no cost)');
   await sourceChecks();
 
-  // 23. Optional: one real Claude-backed drill.
+  // 23. Study Hub: content, search, reviews, import and interviews.
+  console.log('\n23. Study Hub (local fake AI, no cost)');
+  await studyChecks();
+
+  // 24. Optional: one real Claude-backed drill.
   if (process.env.E2E_AI) {
-    console.log('\n23. Claude-backed drill (uses your Claude plan)');
+    console.log('\n24. Claude-backed drill (uses your Claude plan)');
     await call('PUT', '/api/settings', { forceDemo: false });
     const a = await call('POST', '/api/sessions', { role: 'fde', round: 'technical', format: 'drill', mode: 'mock' });
     ok(!a.session.demo, 'session is AI-backed');
@@ -1013,7 +1136,7 @@ async function main() {
     const aEnd = await completeRound(a.session.id, () => 'I would validate the token issuer, audience and expiry, and map app roles to RBAC permissions.', 6);
     ok(aEnd.session.feedback.source === 'ai', `graded by Claude: ${aEnd.session.feedback.signal} — ${aEnd.session.feedback.summary}`);
 
-    console.log('\n24. Fresh questions from a web search (uses your Claude plan)');
+    console.log('\n25. Fresh questions from a web search (uses your Claude plan)');
     const f = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock', fresh: true, company: 'Stripe' });
     const g = f.current?.generated;
     ok(f.session.fresh && g && f.session.plan[0].startsWith('g'), `generated: "${f.current?.prompt.slice(0, 100)}" — ${g?.basis} (${g?.urls.length} source(s))`);
@@ -1022,7 +1145,7 @@ async function main() {
     await call('DELETE', `/api/sessions/${f.session.id}`);
 
     if (process.env.E2E_AI_CODING) {
-      console.log('\n25. Generated coding problem validated against a reference solution');
+      console.log('\n26. Generated coding problem validated against a reference solution');
       const r = await call('POST', '/api/questions/generate', { role: 'sde2', round: 'coding', count: 1, web: false });
       const q = (await call('GET', '/api/questions/generated')).find((x: any) => x.id === r.ids[0]);
       ok(q?.generated?.validated?.length > 0, `"${q?.prompt.slice(0, 80)}" — tested in ${q?.generated?.validated?.join(', ')}`);

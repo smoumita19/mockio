@@ -6,13 +6,13 @@ import path from 'node:path';
 const DATA_DIR = process.env.DATA_DIR || path.resolve(process.cwd(), 'data');
 const FILE = path.join(DATA_DIR, 'db.json');
 
-type Collections = 'sessions' | 'loops' | 'progress' | 'stories' | 'settings' | 'questions' | 'problems' | 'notefolders' | 'notes' | 'notechats' | 'resume' | 'quizzes';
+type Collections = 'sessions' | 'loops' | 'progress' | 'stories' | 'settings' | 'questions' | 'problems' | 'notefolders' | 'notes' | 'notechats' | 'resume' | 'quizzes' | 'studyquestions' | 'studyprogress';
 type DB = Record<Collections, Record<string, any>>;
 
 let db: DB = load();
 
 function empty(): DB {
-  return { sessions: {}, loops: {}, progress: {}, stories: {}, settings: {}, questions: {}, problems: {}, notefolders: {}, notes: {}, notechats: {}, resume: {}, quizzes: {} };
+  return { sessions: {}, loops: {}, progress: {}, stories: {}, settings: {}, questions: {}, problems: {}, notefolders: {}, notes: {}, notechats: {}, resume: {}, quizzes: {}, studyquestions: {}, studyprogress: {} };
 }
 
 function load(): DB {
@@ -42,6 +42,11 @@ export const store = {
     db[c][id] = value;
     flush();
     return value;
+  },
+  /** Save many records with one write to disk. */
+  putMany<T extends { id: string }>(c: Collections, values: T[]) {
+    for (const v of values) db[c][v.id] = v;
+    flush();
   },
   remove(c: Collections, id: string) {
     delete db[c][id];

@@ -9,6 +9,7 @@ import Room from './pages/Room';
 import Review from './pages/Review';
 import Progress from './pages/Progress';
 import Notes from './pages/Notes';
+import Study from './pages/Study';
 import ProfilePage from './pages/Profile';
 import SettingsPage from './pages/Settings';
 
@@ -51,6 +52,7 @@ function App() {
   if (parts[0] === 'session' && parts[1]) page = <Room key={parts[1]} id={parts[1]} />;
   else if (parts[0] === 'review' && parts[1]) page = <Review key={parts[1]} id={parts[1]} />;
   else if (parts[0] === 'progress') page = <Progress key={parts[1] || ''} tab={parts[1] === 'trends' ? 'trends' : 'review'} />;
+  else if (parts[0] === 'study') page = <Study id={parts[1]} />;
   else if (parts[0] === 'notes') page = <Notes key={parts[1] || ''} folderId={parts[1]} tab={parts[2] === 'ask' || parts[2] === 'quiz' ? parts[2] : 'notes'} />;
   else if (parts[0] === 'profile' || parts[0] === 'stories') page = <ProfilePage tab={parts[0] === 'stories' || parts[1] === 'stories' ? 'stories' : 'resume'} />;
   else if (parts[0] === 'settings') page = <SettingsPage />;
@@ -74,6 +76,7 @@ function App() {
         </a>
         <nav className="nav">
           {nav('/', 'Practice')}
+          {nav('/study', 'Study Hub')}
           {nav('/notes', 'Notes')}
           {nav('/profile', 'My profile')}
           {nav('/progress', 'Progress')}

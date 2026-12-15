@@ -2,9 +2,9 @@
 // being asked recently (for a company, a JD or just the role), then writes
 // questions in the bank's own format so rubric grading, progress tracking and
 // retests work unchanged. Generated questions are saved and reused.
-import type { CustomRole, GeneratedMeta, Language, PracticeSource, Role, RoundType } from '../../shared/types.js';
+import type { CustomRole, GeneratedMeta, Language, Role, RoundType } from '../../shared/types.js';
 import { ROLE_ROUNDS, ROUND_LABELS, roundLabel } from '../../shared/types.js';
-import { sameSource, sourcePrompt, sourceSkills } from './sources.js';
+import { sameSource, sourcePrompt, sourceSkills, type WrittenSource } from './sources.js';
 import { store, uid } from '../store.js';
 import { SKILLS } from '../content/skills.js';
 import { QUESTIONS, type Question, type SkillRef } from '../content/questions.js';
@@ -30,7 +30,7 @@ export interface GenerateOpts {
   targetSkill?: string;
   background?: string;
   /** Ask only about this material. */
-  source?: PracticeSource;
+  source?: WrittenSource;
   /** A weakness to come back to, for drills on a source. */
   about?: string;
 }

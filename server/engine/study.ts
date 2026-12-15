@@ -1,0 +1,222 @@
+// Study Hub: the question bank (built-in files plus the user's imports),
+// what the user knows, imports, and interviews on chosen questions.
+// Studying never calls an AI.
+import type { PracticeSource, QuizVerdict, Session, StudyAttempt, StudyConfidence, StudyImportResult, StudyProgress, StudyQuestion } from '../../shared/types.js';
+import { CONFIDENCE_CHOICES, MASTERY_PASSES } from '../../shared/types.js';
+import type { Question, SkillRef } from '../content/questions.js';
+import { cleanStudyQuestion, loadStudyFiles } from '../content/studyFiles.js';
+import { store, uid } from '../store.js';
+import { getSettings } from '../settings.js';
+import { getQuestion } from './bank.js';
+import { answersFor } from './demo.js';
+import { intervalDays, SR_MAX_BOX } from './progress.js';
+import type { RoleRef } from './roles.js';
+
+const DAY = 86400000;
+const KEEP_ATTEMPTS = 50;
+
+const builtIn = loadStudyFiles();
+for (const p of builtIn.problems) console.warn('[study] left out:', p);
+const BUILT_IN = new Map(builtIn.questions.map((q) => [q.id, q]));
+
+const allStudy = () => [...BUILT_IN.values(), ...store.all<StudyQuestion>('studyquestions')];
+export const getStudyQuestion = (id: string) => BUILT_IN.get(id) || store.get<StudyQuestion>('studyquestions', id);
+const getProgress = (id: string): StudyProgress => store.get<StudyProgress>('studyprogress', id) || { id, confidence: 'not_started', attempts: [], passes: 0 };
+const save = (p: StudyProgress) => store.put('studyprogress', p.id, p);
+
+function need(id: string): StudyQuestion {
+  const q = getStudyQuestion(id);
+  if (!q) throw new Error('Question not found');
+  return q;
+}
+
+export function studyOverview(): { questions: StudyQuestion[]; progress: Record<string, StudyProgress> } {
+  return { questions: allStudy(), progress: Object.fromEntries(store.all<StudyProgress>('studyprogress').map((p) => [p.id, p])) };
+}
+
+// ── What the user knows ────────────────────────────────────────────────
+const due = (box: number) => Date.now() + intervalDays(box, getSettings()) * DAY;
+
+/** Changes the user makes themselves: confidence, bookmark, and "I checked this answer". */
+export function updateStudy(id: string, b: { confidence?: unknown; bookmarked?: unknown; verified?: unknown }): StudyProgress {
+  need(id);
+  const p = getProgress(id);
+  if (b.confidence !== undefined) {
+    const c = b.confidence as StudyConfidence;
+    if (c === 'mastered') throw new Error(`"Mastered" is earned by passing ${MASTERY_PASSES} reviews, so it cannot be chosen.`);
+    if (!CONFIDENCE_CHOICES.includes(c)) throw new Error('Unknown confidence level');
+    if (p.confidence === 'mastered' || c === 'needs_revision' || c === 'not_started') p.passes = p.box = 0;
+    p.confidence = c;
+    p.dueAt = c === 'not_started' ? undefined : c === 'needs_revision' ? Date.now() : p.dueAt ?? due(c === 'confident' ? 1 : 0);
+  }
+  if (typeof b.bookmarked === 'boolean') p.bookmarked = b.bookmarked;
+  if (typeof b.verified === 'boolean') p.verifiedAt = b.verified ? Date.now() : undefined;
+  return save(p);
+}
+
+/** Add an attempt. A pass moves the schedule only when a review is due, so repeating a question in one sitting cannot earn "mastered". */
+function attempt(p: StudyProgress, a: Omit<StudyAttempt, 'ts' | 'counted'>, trusted = true) {
+  const now = Date.now();
+  const counted = trusted && (a.result !== 'right' || !p.passes || (p.dueAt ?? 0) <= now);
+  p.attempts = [...p.attempts, { ...a, ts: now, counted }].slice(-KEEP_ATTEMPTS);
+  p.lastStudiedAt = now;
+  if (counted && a.result === 'right') {
+    p.passes += 1;
+    p.box = Math.min(SR_MAX_BOX, (p.box ?? 0) + 1);
+    p.dueAt = due(p.box);
+    p.confidence = p.passes >= MASTERY_PASSES ? 'mastered' : p.passes > 1 || p.confidence === 'confident' ? 'confident' : 'learning';
+  } else if (counted && a.result === 'partly') {
+    p.dueAt = due(0);
+    p.confidence = 'learning';
+  } else if (counted) {
+    p.passes = p.box = 0;
+    p.dueAt = due(0);
+    p.confidence = 'needs_revision';
+  }
+}
+
+/** The user answered from memory, revealed the answer and rated themselves. */
+export function rateStudy(id: string, result: unknown): StudyProgress {
+  need(id);
+  if (!['right', 'partly', 'wrong'].includes(result as string)) throw new Error('Unknown rating');
+  const p = getProgress(id);
+  attempt(p, { result: result as QuizVerdict, via: 'recall' });
+  return save(p);
+}
+
+/** After an interview on Study Hub questions is graded. A re-grade only corrects the recorded result. */
+export function recordInterview(s: Session) {
+  const changed: StudyProgress[] = [];
+  for (const r of s.feedback?.perQuestion || []) {
+    const id = getQuestion(r.questionId)?.generated?.studyId;
+    if (!id || !getStudyQuestion(id) || !answersFor(s, r.questionId).length) continue;
+    const knows = r.points.filter((x) => x.skill === 'study-knowledge').every((x) => x.met);
+    const helped = s.mode === 'coaching' || s.hints.some((h) => h.questionId === r.questionId);
+    const result: QuizVerdict = !knows ? 'wrong' : helped || !r.points.every((x) => x.met) ? 'partly' : 'right';
+    const p = getProgress(id);
+    const before = p.attempts.find((a) => a.sessionId === s.id);
+    if (before) before.result = result;
+    // Without AI the grader only looks for keywords, which is too weak to change the schedule.
+    else attempt(p, { result, via: 'interview', sessionId: s.id }, s.feedback!.source === 'ai');
+    changed.push(p);
+  }
+  if (changed.length) store.putMany('studyprogress', changed);
+}
+
+// ── Interviews ─────────────────────────────────────────────────────────
+/** Questions not asked before come first, then the ones that most need work, in random order within each group. */
+export function pickForInterview(ids: string[], count: number, asked: string[] = []): StudyQuestion[] {
+  const rank = (id: string) => {
+    const p = getProgress(id);
+    return (asked.includes(`study-${id}`) ? 10 : 0) + (p.confidence === 'needs_revision' ? 0 : (p.dueAt ?? Infinity) <= Date.now() ? 1 : p.confidence === 'mastered' ? 3 : 2);
+  };
+  return ids
+    .map((id) => ({ q: getStudyQuestion(id), rank: rank(id), r: Math.random() }))
+    .filter((x): x is typeof x & { q: StudyQuestion } => !!x.q)
+    .sort((a, b) => a.rank - b.rank || a.r - b.r)
+    .slice(0, count)
+    .map((x) => x.q);
+}
+
+/** A Study Hub question in the form the interview engine asks and grades. */
+export function studySession(q: StudyQuestion, ref: RoleRef, source: PracticeSource): Question {
+  const skills: SkillRef[] = [['study-knowledge', q.keywords.length ? q.keywords : [...terms(q.question)]]];
+  if (q.alternatives) skills.push('tradeoffs');
+  return {
+    id: `study-${q.id}`, roles: [ref.role], round: 'technical', prompt: q.question, skills, difficulty: q.difficulty, tags: [],
+    nudge: 'Start with a one-sentence answer, then explain how it works.',
+    outline: [q.answer, q.followUps.length ? `Good follow-ups: ${q.followUps.map((f) => f.question).join(' ')}` : ''].filter(Boolean).join('\n\n'),
+    generated: { at: Date.now(), by: 'study', studyId: q.id, basis: `${q.technology}, ${q.topic}`, urls: q.sources.map((x) => x.url), source, roleTitle: ref.role === 'custom' ? ref.customRole?.title : undefined },
+  };
+}
+
+// ── Import ─────────────────────────────────────────────────────────────
+const STOP = new Set('a an and are as at be by can do does explain for from give how in into is it its me of on or tell that the their them then there they this to use used uses using was we what whats when where which who why will with would you your difference between describe about'.split(' '));
+const stem = (w: string) => (w.length > 4 ? w.replace(/(ally|al|ly|ing|ed|es|s)$/, '') : w);
+/** The words that make a question what it is. */
+function terms(s: string): Set<string> {
+  return new Set((s.toLowerCase().match(/[\p{L}\p{N}+#@]+/gu) || []).filter((w) => !STOP.has(w)).map(stem));
+}
+const key = (s: string) => (s.toLowerCase().match(/[\p{L}\p{N}+#@=!<>]+/gu) || []).join(' ');
+function similarity(a: Set<string>, b: Set<string>): number {
+  const both = [...a].filter((x) => b.has(x)).length;
+  return both / (a.size + b.size - both || 1);
+}
+
+export function parseCsv(src: string): string[][] {
+  const rows: string[][] = [[]];
+  let cell = '';
+  let quoted = false;
+  const s = src.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (s[i + 1] === '"') cell += s[++i];
+      else quoted = false;
+    } else if (c === '"' && !cell) quoted = true;
+    else if (c === ',' || c === '\n') {
+      rows[rows.length - 1].push(cell);
+      cell = '';
+      if (c === '\n') rows.push([]);
+    } else cell += c;
+  }
+  if (quoted) throw new Error('The CSV has a quote that is never closed.');
+  rows[rows.length - 1].push(cell);
+  return rows;
+}
+
+function records(format: unknown, src: string): { row: number; data: unknown }[] {
+  if (format === 'csv') {
+    const [head, ...rows] = parseCsv(src);
+    if (!head.some((h) => /^question$/i.test(h.trim()))) throw new Error('The first row of the CSV must hold the column names, including technology, topic, question and answer.');
+    return rows.map((r, i) => ({ row: i + 2, data: Object.fromEntries(head.map((h, n) => [h, r[n] ?? ''])), blank: r.every((c) => !c.trim()) })).filter((r) => !r.blank);
+  }
+  if (format !== 'json') throw new Error('Choose a CSV or JSON file.');
+  let data: any;
+  try {
+    data = JSON.parse(src.replace(/^﻿/, ''));
+  } catch (e: any) {
+    throw new Error(`This is not valid JSON: ${e.message}`);
+  }
+  const all = Array.isArray(data) ? data : data?.questions;
+  if (!Array.isArray(all)) throw new Error('The JSON must be a list of questions, or an object with a "questions" list.');
+  return all.map((d, i) => ({ row: i + 1, data: d }));
+}
+
+/** Check every row and add the good ones. `dryRun` only reports; `allowSimilar` adds near-duplicates too, but never exact ones. */
+export function importStudy(b: { format?: unknown; text?: unknown; dryRun?: unknown; allowSimilar?: unknown }): StudyImportResult {
+  const src = typeof b.text === 'string' ? b.text : '';
+  if (!src.trim()) throw new Error('The file is empty.');
+  const rows = records(b.format, src);
+  if (!rows.length) throw new Error('There are no questions in this file.');
+  if (rows.length > 5000) throw new Error('Import at most 5,000 questions at a time.');
+  const known = allStudy().map((q) => ({ question: q.question, key: key(q.question), terms: terms(q.question) }));
+  const out: StudyImportResult = { added: 0, duplicates: [], invalid: [] };
+  const add: StudyQuestion[] = [];
+  for (const { row, data } of rows) {
+    const { question: q, errors } = cleanStudyQuestion(data);
+    if (errors.length) {
+      out.invalid.push({ row, question: q.question, errors });
+      continue;
+    }
+    const me = { question: q.question, key: key(q.question), terms: terms(q.question) };
+    const exact = known.find((k) => k.key === me.key);
+    const same = exact || (!b.allowSimilar && me.terms.size > 1 ? known.find((k) => similarity(k.terms, me.terms) >= 0.75) : undefined);
+    if (same) {
+      out.duplicates.push({ row, question: q.question, sameAs: same.question, exact: !!exact });
+      continue;
+    }
+    known.push(me);
+    add.push({ ...q, id: uid('sq'), verification: 'unchecked', origin: 'import' });
+  }
+  out.added = add.length;
+  if (!b.dryRun && add.length) store.putMany('studyquestions', add);
+  return out;
+}
+
+export function deleteStudyQuestion(id: string) {
+  if (need(id).origin === 'built-in') throw new Error('Built-in questions cannot be deleted.');
+  store.remove('studyquestions', id);
+  store.remove('studyprogress', id);
+}

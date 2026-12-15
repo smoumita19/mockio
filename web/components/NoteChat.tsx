@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useApp } from '../main';
 import type { NoteChatMessage, NoteDoc, NoteSource } from '../../shared/types';
-import { parseMarkdown, type Inline } from '../../shared/markdown';
+import Markdown from './Markdown';
 
 const STARTERS = [
   'Explain the hardest idea in these notes in simple words.',
@@ -108,19 +108,10 @@ export default function NoteChatPanel({ folderId, docs }: { folderId: string; do
   );
 }
 
-const Runs = ({ runs }: { runs: Inline[] }) => <>{runs.map((r, i) => (r.code ? <code key={i} style={r.bold ? { fontWeight: 700 } : undefined}>{r.text}</code> : r.bold ? <strong key={i}>{r.text}</strong> : r.text))}</>;
-
 function Answer({ m, docs }: { m: NoteChatMessage; docs: NoteDoc[] }) {
   return (
     <div className="note-answer">
-      {parseMarkdown(m.text).map((b, i) => {
-        if (b.type === 'code') return <pre key={i}><code>{b.text}</code></pre>;
-        if ('items' in b) {
-          const items = b.items.map((it, n) => <li key={n}><Runs runs={it} /></li>);
-          return b.type === 'ol' ? <ol key={i} start={b.start}>{items}</ol> : <ul key={i}>{items}</ul>;
-        }
-        return <p key={i}>{b.type === 'h' ? <strong><Runs runs={b.text} /></strong> : <Runs runs={b.text} />}</p>;
-      })}
+      <Markdown text={m.text} />
       {m.basis === 'general' && <span className="badge warn">Not in your PDFs: general knowledge</span>}
       {m.basis === 'mixed' && <span className="badge">Includes general knowledge</span>}
       {!!m.sources?.length && (

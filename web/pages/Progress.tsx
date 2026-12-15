@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, go, type PracticeNext, type ProgressView, type SessionSummary } from '../api';
 import type { Role, RoundType, SelfStatus, Trends } from '../../shared/types';
+import Segmented from '../components/Segmented';
 import TrendsPanel from '../components/Trends';
 import { roleLabel, ROLE_LABELS, ROUND_LABELS, roundLabel, STATUS_LABELS } from '../../shared/types';
 
@@ -53,10 +54,8 @@ export default function Progress({ tab = 'review' }: { tab?: 'review' | 'trends'
     <div className="page stack">
       <div className="row">
         <h1 style={{ margin: 0 }}>Progress</h1>
-        <div className="seg">
-          <button className={view === 'review' ? 'on' : ''} onClick={() => { setView('review'); history.replaceState(null, '', '#/progress'); }}>Skills to review</button>
-          <button className={view === 'trends' ? 'on' : ''} onClick={() => { setView('trends'); history.replaceState(null, '', '#/progress/trends'); }}>Trends</button>
-        </div>
+        <Segmented<typeof view> label="View" options={[['review', 'Skills to review'], ['trends', 'Trends']]} value={view}
+          onChange={(v) => { setView(v); history.replaceState(null, '', v === 'trends' ? '#/progress/trends' : '#/progress'); }} />
         <span className="spacer" />
         <select value={role} onChange={(e) => setRole(e.target.value as Role)} style={{ width: 'auto' }}>
           <option value="">All roles</option>
@@ -226,7 +225,7 @@ function Item({ p, busy, onChange, onStart }: { p: ProgressView; busy: boolean; 
         <button className="small primary" disabled={busy || !p.freshAvailable} onClick={() => onStart('retest')} title={p.freshAvailable ? '' : 'This skill has no unused question, or its notes were deleted'}>
           Fresh retest (no hints)
         </button>
-        {!p.freshAvailable && <small className="muted">{p.skill === 'notes-knowledge' ? 'The notes this came from were deleted.' : 'All questions for this skill have been used. Connect an AI provider to get new ones.'}</small>}
+        {!p.freshAvailable && <small className="muted">{p.skill === 'notes-knowledge' ? 'The notes this came from were deleted.' : p.skill === 'study-knowledge' ? 'The Study Hub questions this came from were removed.' : 'All questions for this skill have been used. Connect an AI provider to get new ones.'}</small>}
         <span className="spacer" />
         <button className="small ghost danger" onClick={() => api.deleteProgress(p.id).then(onChange)}>Delete</button>
       </div>

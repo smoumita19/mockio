@@ -42,6 +42,8 @@ export default function Review({ id }: { id: string }) {
   const signalClass = f.signal === 'Strong hire' ? 'good' : f.signal === 'Lean hire' ? 'accent' : f.signal === 'Lean no hire' ? 'warn' : 'bad';
   const itemFor = (skill: string) => items.find((p) => f.createdProgressIds.includes(p.id) && p.skill === skill) || items.find((p) => p.role === s.role && p.skill === skill);
 
+  const studyId = (questionId: string) => view.questions.find((q) => q.id === questionId)?.generated?.studyId;
+
   const retry = async (questionId: string) => {
     setBusy(true);
     try {
@@ -204,6 +206,7 @@ export default function Review({ id }: { id: string }) {
           <div key={q.questionId} className="qblock">
             <div className="row" style={{ alignItems: 'flex-start' }}>
               <p style={{ margin: 0, flex: 1 }}><strong>{qi + 1}. {q.prompt}</strong></p>
+              {studyId(q.questionId) && <a className="btn small" href={`#/study/${studyId(q.questionId)}`}>Study this</a>}
               <button className="small" disabled={busy} onClick={() => retry(q.questionId)}>Retry</button>
             </div>
             {q.wentWell && <p className="went-well">✓ <strong>Went well:</strong> <CodeText text={q.wentWell} /></p>}

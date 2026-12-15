@@ -30,11 +30,13 @@ import {
 import { candidateBackground, deleteResume, extractResume, getResume, readResume, saveResume, suggestRole } from './engine/resume.js';
 import { askNotes, clearChat, getChat } from './engine/notesChat.js';
 import { answerQuiz, finishQuiz, getQuiz, quizOverview, startQuiz } from './engine/quiz.js';
+import { deleteStudyQuestion, importStudy, rateStudy, studyOverview, updateStudy } from './engine/study.js';
 import { folderWorkbook } from './excel.js';
 import { chatPdf, folderPdf } from './notesPdf.js';
 
 const app = express();
 app.use('/api/import', express.json({ limit: '100mb' })); // backups include all notes
+app.use('/api/study/import', express.json({ limit: '20mb' }));
 app.use(express.json({ limit: '5mb' }));
 
 const wrap = (fn: (req: express.Request, res: express.Response) => any) => async (req: express.Request, res: express.Response) => {
@@ -425,6 +427,16 @@ app.delete('/api/notes/pdfs/:id', wrap((req) => {
 app.put('/api/notes/pdfs/:id/terms/:termId', wrap((req) => editTerm(req.params.id as string, req.params.termId as string, req.body)));
 app.delete('/api/notes/pdfs/:id/terms/:termId', wrap((req) => {
   deleteTerm(req.params.id as string, req.params.termId as string);
+  return { ok: true };
+}));
+
+// ── Study Hub ──────────────────────────────────────────────────────────
+app.get('/api/study', wrap(() => studyOverview()));
+app.post('/api/study/import', wrap((req) => importStudy(req.body || {})));
+app.put('/api/study/questions/:id', wrap((req) => updateStudy(req.params.id as string, req.body || {})));
+app.post('/api/study/questions/:id/attempt', wrap((req) => rateStudy(req.params.id as string, req.body?.result)));
+app.delete('/api/study/questions/:id', wrap((req) => {
+  deleteStudyQuestion(req.params.id as string);
   return { ok: true };
 }));
 

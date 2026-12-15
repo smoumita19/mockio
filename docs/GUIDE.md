@@ -6,6 +6,7 @@ Everything the [README](../README.md) leaves out.
 - [Fresh questions (web search, company, JD)](#fresh-questions-web-search-company-jd)
 - [Interview styles](#interview-styles)
 - [Coding in Java, Python or JavaScript](#coding-in-java-python-or-javascript)
+- [Study Hub](#study-hub)
 - [Spaced repetition and trends](#spaced-repetition-and-trends)
 - [My profile: interviews based on your resume](#my-profile-interviews-based-on-your-resume)
 - [Roles](#roles)
@@ -98,6 +99,38 @@ Pick **Balanced**, **Big Tech**, **Startup**, **Enterprise / fintech** or **Cust
 
 Coding rounds offer Java (needs a JDK), Python (needs `python3`) and JavaScript (runs on the app's Node). Switch language inside the round; your code is kept per language. Set the default under **Settings → Coding**.
 
+## Study Hub
+
+**Study Hub** holds interview questions on Core Java, Spring and Spring Boot, databases and SQL, and microservices with Kafka, aimed at engineers with about five to seven years of experience. It needs no AI and no internet.
+
+- **Quick** shows the idea in plain words and the full interview answer, with details and follow-ups you can open. **In depth** opens everything. **Test myself** hides the answer until you have tried, and then asks how you did.
+- Reading a question does not count as progress. Rate yourself after **Test myself**, or set your confidence under the answer. **Mastered** is earned by passing three reviews, each on or after its due date.
+- **Mock interview** asks questions from your current list, starting with those that need revision. With an AI provider, the result also updates your review dates.
+- Keys: `/` search, `j` and `k` next and previous, `b` bookmark, space to show the answer, and `1` `2` `3` to rate it.
+
+The answers were written by AI. Their main facts were checked against the linked sources, but no human expert has reviewed them. After you have checked one, press **I checked this answer**.
+
+### Importing questions
+
+**Import** accepts CSV or JSON, and shows what it found before anything is saved. Every question needs `technology`, `topic`, `question` and `answer`. A new technology or topic appears by itself. These are optional:
+
+| Column | Value |
+|---|---|
+| `subtopic`, `simple`, `internals`, `example`, `code`, `alternatives` | Text |
+| `pros`, `cons`, `mistakes` | Several values separated by `\|` or line breaks |
+| `followUps` | `question :: answer`, separated by `\|` or line breaks. In JSON, a list of `{"question", "answer"}` |
+| `difficulty` | `easy`, `medium` or `hard` |
+| `levels` | `junior`, `mid`, `senior`, separated by commas |
+| `type` | `concept`, `comparison` or `scenario` |
+| `keywords` | Words that a good answer contains, separated by commas |
+| `sources` | Web addresses, or `[title](address)`, separated by `\|` |
+
+Questions you already have are skipped. Very similar ones are skipped too, unless you choose to add them. Similarity is judged by the words used, so the same question in quite different words is not noticed.
+
+### Adding built-in questions
+
+Add or edit a Markdown file in `server/content/study/`, and copy the form of an existing question. Restart Mockio, then run `npm run check:study` to check the sources.
+
 ## Spaced repetition and trends
 
 Every weakness on **Progress** has a review schedule. Each independent pass moves it up a box and pushes the next review further out (1, 3, 7, 14, 30, 60 days); a miss brings it back the next day. With an interview date set, gaps shrink so everything gets another look first. **Practice next** picks the most overdue item.
@@ -180,6 +213,7 @@ See [docs/ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit together, wit
 
 - `server/content/`: question bank, skills and rubric, coding problems with Java test harnesses, customer briefs, starter stories
 - `server/engine/`: question selection, demo interviewer, Claude CLI provider, session lifecycle, progress and Practice next
+- `server/content/study/`, `server/engine/study.ts`: Study Hub questions, progress and imports
 - `server/content/profiles.ts`: interview styles
 - `server/engine/generate.ts`: web-searched / JD-tailored question generation, coding-problem validation, loop-from-JD
 - `server/engine/trends.ts`: per-session scores, delivery metrics and skill hit rates over time

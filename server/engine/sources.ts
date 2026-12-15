@@ -1,4 +1,5 @@
-// Interviews about the user's own material: their resume, or a folder of notes.
+// Interviews about the user's own material: their resume, a folder of notes, or
+// questions from the Study Hub.
 // Builds the material for the question writer, and simple questions for when no
 // AI is available.
 import type { PracticeSource } from '../../shared/types.js';
@@ -9,13 +10,14 @@ import { candidateBackground, getResume } from './resume.js';
 import { getFolder } from './notes.js';
 import { itemsIn, shuffle } from './quiz.js';
 import { budget } from './notesChat.js';
+import { getStudyQuestion, pickForInterview, studySession } from './study.js';
 import type { RoleRef } from './roles.js';
 
-export const SOURCE_ROUND = { resume: 'project', notes: 'technical' } as const;
+export const SOURCE_ROUND = { resume: 'project', notes: 'technical', study: 'technical' } as const;
 export const SOURCE_COUNT = { drill: 2, round: 4 } as const;
 
 export const sameSource = (a?: PracticeSource, b?: PracticeSource) =>
-  a?.kind === b?.kind && (a?.kind !== 'notes' || b?.kind !== 'notes' || a.folderId === b.folderId);
+  a?.kind === b?.kind && (a?.kind !== 'study' || b?.kind !== 'study' || a.label === b.label) && (a?.kind !== 'notes' || b?.kind !== 'notes' || a.folderId === b.folderId);
 
 /** Check a source sent by the browser. Throws with the reason it cannot be used. */
 export function cleanSource(raw: any): PracticeSource | undefined {
@@ -30,6 +32,11 @@ export function cleanSource(raw: any): PracticeSource | undefined {
     const f = getFolder(String(raw.folderId || ''));
     if (!itemsIn(f.id).length) throw new Error('This folder has no notes yet. Add a PDF and wait until it is ready.');
     return { kind: 'notes', folderId: f.id, folderName: f.name };
+  }
+  if (raw.kind === 'study') {
+    const questionIds = [...new Set((Array.isArray(raw.questionIds) ? raw.questionIds : []).map(String))].filter((id): id is string => !!getStudyQuestion(id as string));
+    if (!questionIds.length) throw new Error('Choose at least one Study Hub question.');
+    return { kind: 'study', questionIds, label: String(raw.label || '').trim().slice(0, 80) || 'Study Hub' };
   }
   throw new Error('Unknown interview type');
 }
@@ -53,8 +60,11 @@ function pickNotes(folderId: string, about?: string) {
   return items.map((x) => [x, score(x)] as const).sort((a, b) => b[1] - a[1]).map(([x]) => x);
 }
 
+/** Sources the AI writes questions from. Study Hub questions are asked as they are. */
+export type WrittenSource = Exclude<PracticeSource, { kind: 'study' }>;
+
 /** What the question writer is told about the source. `about` is a weakness to come back to. */
-export function sourcePrompt(s: PracticeSource, about?: string): { material: string; task: string } {
+export function sourcePrompt(s: WrittenSource, about?: string): { material: string; task: string } {
   const again = about ? `\nTHE CANDIDATE STRUGGLED WITH THIS BEFORE, so test the same point with a different question:\n${about.slice(0, 1200)}` : '';
   if (s.kind === 'resume')
     return {
@@ -75,13 +85,18 @@ export function sourcePrompt(s: PracticeSource, about?: string): { material: str
 }
 
 /** Skills that questions from a source can be graded on, given those of the matching bank rounds. */
-export function sourceSkills(s: PracticeSource, technical: string[], project: string[]): string[] {
+export function sourceSkills(s: WrittenSource, technical: string[], project: string[]): string[] {
   const list = s.kind === 'notes' ? ['notes-knowledge', ...technical] : [...project, ...technical];
   return [...new Set(list)].filter((id) => SKILLS[id] && id !== 'role-knowledge');
 }
 
 /** Questions made without AI: from the notes' own interview questions, or one per resume entry. */
-export function plainQuestions(s: PracticeSource, ref: RoleRef, count: number, about?: string): Question[] {
+export function plainQuestions(s: PracticeSource, ref: RoleRef, count: number, about?: string, exclude: string[] = []): Question[] {
+  if (s.kind === 'study') {
+    const asked = pickForInterview(s.questionIds, count, exclude).map((q) => studySession(q, ref, s));
+    store.putMany('questions', asked);
+    return asked;
+  }
   const make = (prompt: string, skills: SkillRef[], outline: string, nudge: string, basis: string): Question => ({
     id: uid('g'), roles: [ref.role], round: SOURCE_ROUND[s.kind], prompt, skills, difficulty: 2, tags: [], nudge, outline,
     storyPrompt: s.kind === 'resume' || undefined,

@@ -23,7 +23,8 @@ import {
   answersFor, demoCoachNote, demoFollowup, demoGrade, demoHint, evidenceText, helpSummary, matchPoint, pacingNotes, questionResults,
   bestText, isClarifyingQuestion,
 } from './demo.js';
-import { applyFeedbackToProgress } from './progress.js';
+import { applyFeedbackToProgress, canPractice } from './progress.js';
+import { recordInterview } from './study.js';
 import { transcribe, pendingFor, whisperStatus } from '../whisper.js';
 import { ruleDelivery, deliveryAnswers } from './delivery.js';
 
@@ -182,7 +183,8 @@ async function initCode(s: Session, problemId: string, wanted?: Language) {
 export async function startSession(o: StartOpts): Promise<Session> {
   const settings = getSettings();
   const item = o.progressItemId ? store.get<ProgressItem>('progress', o.progressItemId) : undefined;
-  if (item?.skill === 'notes-knowledge' && !(item.source && sourceAvailable(item.source))) throw new Error('The notes this came from were deleted, so it can no longer be practiced. You can delete it on the Progress page.');
+  if (item?.skill === 'study-knowledge' && !canPractice(item)) throw new Error('The Study Hub questions this came from were removed. You can delete it on the Progress page.');
+  if (item?.skill === 'notes-knowledge' && !canPractice(item)) throw new Error('The notes this came from were deleted, so it can no longer be practiced. You can delete it on the Progress page.');
   const source = o.source || (item?.source && sourceAvailable(item.source) ? item.source : undefined);
   if (source) o = { ...o, round: SOURCE_ROUND[source.kind] };
   if (!ROLE_ROUNDS[o.role]?.includes(o.round) && !(o.plan?.length || item)) throw new Error('This role does not have that round');
@@ -212,7 +214,8 @@ export async function startSession(o: StartOpts): Promise<Session> {
     const count = item ? 1 : SOURCE_COUNT[o.format];
     const about = item ? `${item.originalQuestion}\nWhat was missing: ${item.stuck}` : undefined;
     let qs: Question[] = [];
-    if (ai)
+    if (source.kind === 'study') qs = plainQuestions(source, { role: o.role, customRole }, count, about, exclude);
+    else if (ai)
       try {
         qs = await generateQuestions({ role: o.role, customRole, round: o.round, count, model: settings.model, web: false, jd: source.kind === 'resume' ? o.jd : undefined, company: o.company, profileId: o.profileId, targetSkill: o.targetSkill, source, about });
       } catch (e: any) {
@@ -667,6 +670,7 @@ export async function endSession(id: string): Promise<Session> {
   s.status = 'completed';
   s.phase = 'done';
   feedback.createdProgressIds = applyFeedbackToProgress(s, getSettings());
+  recordInterview(s);
   return finishLoop(s);
 }
 
@@ -715,6 +719,7 @@ export async function regradeSession(id: string): Promise<Session> {
   }
   s.feedback = feedback;
   feedback.createdProgressIds = applyFeedbackToProgress(s, getSettings());
+  recordInterview(s);
   return save(s);
 }
 

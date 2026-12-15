@@ -1,5 +1,5 @@
 import type {
-  PracticeSource, CustomRole, AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Quiz, QuizOverview, Resume, WhisperResult, WhisperStatus,
+  PracticeSource, StudyAttempt, StudyConfidence, StudyImportResult, StudyProgress, StudyQuestion, CustomRole, AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Quiz, QuizOverview, Resume, WhisperResult, WhisperStatus,
 } from '../shared/types';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -118,6 +118,8 @@ export interface ResumeText {
   unclear: boolean;
 }
 
+export type StartSource = { kind: 'resume' } | { kind: 'notes'; folderId: string } | { kind: 'study'; questionIds: string[]; label: string };
+
 export const api = {
   status: () => req<{ ai: AiStatus; whisper: WhisperStatus; settings: Settings; dataFile: string; runtimes: Record<Language, boolean> }>('GET', '/api/status'),
   profiles: () => req<Profile[]>('GET', '/api/profiles'),
@@ -129,7 +131,7 @@ export const api = {
 
   sessions: () => req<SessionSummary[]>('GET', '/api/sessions'),
   session: (id: string) => req<SessionView>('GET', `/api/sessions/${id}`),
-  start: (b: { role: Role; round: RoundType; format: 'drill' | 'round'; mode: 'mock' | 'coaching'; jd?: string; interviewDate?: string; source?: { kind: 'resume' } | { kind: 'notes'; folderId: string } } & StartExtras) =>
+  start: (b: { role: Role; round: RoundType; format: 'drill' | 'round'; mode: 'mock' | 'coaching'; jd?: string; interviewDate?: string; source?: StartSource } & StartExtras) =>
     req<SessionView>('POST', '/api/sessions', b),
   answer: (id: string, b: { text: string; durationSec?: number; viaVoice?: boolean; storyId?: string; audioId?: string; metrics?: AudioMetrics }) =>
     req<SessionView>('POST', `/api/sessions/${id}/answer`, b),
@@ -217,6 +219,11 @@ export const api = {
   deletePdf: (id: string) => req('DELETE', `/api/notes/pdfs/${id}`),
   updateTerm: (docId: string, t: NoteTerm) => req<NoteTerm>('PUT', `/api/notes/pdfs/${docId}/terms/${t.id}`, t),
   deleteTerm: (docId: string, termId: string) => req('DELETE', `/api/notes/pdfs/${docId}/terms/${termId}`),
+  study: () => req<{ questions: StudyQuestion[]; progress: Record<string, StudyProgress> }>('GET', '/api/study'),
+  updateStudy: (id: string, b: { confidence?: StudyConfidence; bookmarked?: boolean; verified?: boolean }) => req<StudyProgress>('PUT', `/api/study/questions/${id}`, b),
+  rateStudy: (id: string, result: StudyAttempt['result']) => req<StudyProgress>('POST', `/api/study/questions/${id}/attempt`, { result }),
+  deleteStudyQuestion: (id: string) => req('DELETE', `/api/study/questions/${id}`),
+  importStudy: (b: { format: 'csv' | 'json'; text: string; dryRun?: boolean; allowSimilar?: boolean }) => req<StudyImportResult>('POST', '/api/study/import', b),
   importData: (d: unknown) => req('POST', '/api/import', d),
 };
 
