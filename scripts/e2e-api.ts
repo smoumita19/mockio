@@ -782,6 +782,32 @@ async function main() {
   const status = await call('GET', '/api/status');
   console.log(`AI status: ${status.ai.active} (${status.ai.detail})`);
 
+  // Saving review questions to the Study Hub, and deleting unfinished sessions.
+  console.log('\nSave to Study Hub and delete sessions');
+  {
+    const v = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock' });
+    const sid = v.session.id;
+    const list = await call('GET', '/api/sessions');
+    ok(list.find((x: any) => x.id === sid)?.stale === false, 'a fresh unfinished session is not flagged as abandoned');
+    const done = await completeRound(sid, () => 'I would use a transaction because it keeps the data consistent, and the trade-off is locking.');
+    const fb = done.session.feedback;
+    const withModel = fb.perQuestion.filter((q: any) => q.modelAnswer);
+    ok(withModel.length > 0, 'the review has questions with model answers');
+    const first = await call('POST', `/api/sessions/${sid}/save-to-study`, { questionIds: [withModel[0].questionId] });
+    ok(first.added === 1, 'one question is saved');
+    const again = await call('POST', `/api/sessions/${sid}/save-to-study`, {});
+    ok(again.added === withModel.length - 1, 'saving all skips the one already saved');
+    ok(Object.keys(await call('GET', `/api/sessions/${sid}/saved`)).length === withModel.length, 'the review knows what is saved');
+    const hub = await call('GET', '/api/study');
+    const mock = hub.questions.filter((q: any) => q.origin === 'mock');
+    ok(mock.length === withModel.length && mock.every((q: any) => q.technology === 'Mock interview questions' && q.topic && q.answer), 'saved questions sit under "Mock interview questions" with a topic');
+    await call('DELETE', `/api/study/questions/${mock[0].id}`);
+    await call('DELETE', `/api/sessions/${sid}`);
+    const u = await call('POST', '/api/sessions', { role: 'backend', round: 'technical', format: 'drill', mode: 'mock' });
+    await call('DELETE', `/api/sessions/${u.session.id}`);
+    ok(!(await call('GET', '/api/sessions')).some((x: any) => x.id === u.session.id), 'an unfinished session can be deleted');
+  }
+
   // 1. Each role starts each round with relevant questions.
   console.log('\n1. Every role × round starts with a relevant question');
   const ROUNDS: Record<string, string[]> = {

@@ -189,7 +189,7 @@ function Footer({ q, p, save, onDelete }: { q: StudyQuestion; p?: StudyProgress;
       </div>
       <div className="row">
         <button className="small" onClick={() => save(api.updateStudy(q.id, { verified: !p?.verifiedAt }))}>{p?.verifiedAt ? 'Undo my check' : 'I checked this answer'}</button>
-        {q.origin === 'import' && <button className="small ghost danger" onClick={() => confirm('Delete this question and your progress on it?') && onDelete()}>Delete</button>}
+        {q.origin !== 'built-in' && <button className="small ghost danger" onClick={() => confirm('Delete this question and your progress on it?') && onDelete()}>Delete</button>}
       </div>
     </footer>
   );
@@ -210,5 +210,5 @@ function CheckBadge({ q, p }: { q: StudyQuestion; p?: StudyProgress }) {
   if (p?.verifiedAt) return <span className="badge good">Checked by you</span>;
   if (q.verification === 'checked')
     return <span className="badge info" title="Written by AI. Its key facts were checked against the sources below, but no human expert has reviewed it.">AI-written, checked against sources {q.checkedOn}</span>;
-  return <span className="badge warn">{q.origin === 'import' ? 'Imported, not checked' : 'AI-written, not checked'}</span>;
+  return <span className="badge warn">{q.origin === 'import' ? 'Imported, not checked' : q.origin === 'mock' ? 'From a mock interview, AI-written, not checked' : 'AI-written, not checked'}</span>;
 }

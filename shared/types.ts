@@ -738,8 +738,13 @@ export interface StudyQuestion {
   verification: StudyVerification;
   /** Date (YYYY-MM-DD) the content was last checked against its sources. */
   checkedOn?: string;
-  origin: 'built-in' | 'import';
+  origin: 'built-in' | 'import' | 'mock';
+  /** For origin 'mock': the interview question this was saved from. */
+  fromSession?: { sessionId: string; questionId: string };
 }
+
+/** Study Hub group for questions saved from mock interview reviews. */
+export const MOCK_TECHNOLOGY = 'Mock interview questions';
 
 /** 'mastered' is never chosen by the user: it is earned by passing reviews. */
 export type StudyConfidence = 'not_started' | 'learning' | 'needs_revision' | 'confident' | 'mastered';

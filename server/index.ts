@@ -30,7 +30,7 @@ import {
 import { candidateBackground, deleteResume, extractResume, getResume, readResume, saveResume, suggestRole } from './engine/resume.js';
 import { askNotes, clearChat, getChat } from './engine/notesChat.js';
 import { answerQuiz, finishQuiz, getQuiz, quizOverview, startQuiz } from './engine/quiz.js';
-import { deleteStudyQuestion, importStudy, rateStudy, studyOverview, updateStudy } from './engine/study.js';
+import { deleteStudyQuestion, importStudy, rateStudy, saveFromSession, savedFromSession, studyOverview, updateStudy } from './engine/study.js';
 import { folderWorkbook } from './excel.js';
 import { chatPdf, folderPdf } from './notesPdf.js';
 
@@ -115,6 +115,7 @@ app.get('/api/sessions', wrap(() =>
       endedAt: s.endedAt, isRetest: s.isRetest, loopId: s.loopId, signal: s.feedback?.signal, targetSkill: s.targetSkill,
       scores: s.feedback ? [s.feedback.technical.score, s.feedback.reasoning.score, s.feedback.clarity.score] : null,
       hints: s.hints.length, improvements: s.feedback?.improvements.map((i) => i.skill) || [],
+      durationMin: s.durationMin, stale: s.status === 'active' && Date.now() - s.startedAt > Math.max(60, s.durationMin * 2) * 60000,
       source: s.source, firstQuestion: getQuestion(s.plan[0])?.prompt.slice(0, 110),
     })),
 ));
@@ -165,8 +166,21 @@ app.get('/api/audio/:sessionId/:audioId', (req, res) => {
     res.status(400).end();
   }
 });
+app.get('/api/sessions/:id/saved', wrap((req) => savedFromSession(req.params.id as string)));
+app.post('/api/sessions/:id/save-to-study', wrap((req) => saveFromSession(req.params.id as string, Array.isArray(req.body?.questionIds) ? req.body.questionIds : undefined)));
 app.delete('/api/sessions/:id', wrap((req) => {
-  store.remove('sessions', req.params.id as string);
+  const id = req.params.id as string;
+  const s = store.get<Session>('sessions', id);
+  store.remove('sessions', id);
+  // Free the loop round this session held, so the loop can start it again.
+  const loop = s?.loopId ? store.get<Loop>('loops', s.loopId) : undefined;
+  const round = loop && s?.loopRoundIndex !== undefined ? loop.rounds[s.loopRoundIndex] : undefined;
+  if (loop && round && round.sessionId === id) {
+    round.status = 'pending';
+    delete round.sessionId;
+    loop.status = 'active';
+    store.put('loops', loop.id, loop);
+  }
   return { ok: true };
 }));
 

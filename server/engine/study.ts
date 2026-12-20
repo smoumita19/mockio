@@ -2,7 +2,8 @@
 // what the user knows, imports, and interviews on chosen questions.
 // Studying never calls an AI.
 import type { PracticeSource, QuizVerdict, Session, StudyAttempt, StudyConfidence, StudyImportResult, StudyProgress, StudyQuestion } from '../../shared/types.js';
-import { CONFIDENCE_CHOICES, MASTERY_PASSES } from '../../shared/types.js';
+import { CONFIDENCE_CHOICES, MASTERY_PASSES, MOCK_TECHNOLOGY } from '../../shared/types.js';
+import { skillLabel } from '../content/skills.js';
 import type { Question, SkillRef } from '../content/questions.js';
 import { cleanStudyQuestion, loadStudyFiles } from '../content/studyFiles.js';
 import { store, uid } from '../store.js';
@@ -219,4 +220,59 @@ export function deleteStudyQuestion(id: string) {
   if (need(id).origin === 'built-in') throw new Error('Built-in questions cannot be deleted.');
   store.remove('studyquestions', id);
   store.remove('studyprogress', id);
+}
+
+// ── Saving from a mock interview review ────────────────────────────────
+const firstSkill = (q?: Question): { id: string; keywords: string[] } | undefined => {
+  const r = q?.skills.find((x) => (typeof x === 'string' ? x : x[0]) !== 'study-knowledge');
+  return r ? (typeof r === 'string' ? { id: r, keywords: [] } : { id: r[0], keywords: r[1] || [] }) : undefined;
+};
+
+/** Which questions of a graded session are already in the Study Hub (saved earlier, or the same question). */
+export function savedFromSession(sessionId: string): Record<string, string> {
+  const s = store.get<Session>('sessions', sessionId);
+  if (!s?.feedback) return {};
+  const known = allStudy().map((q) => ({ id: q.id, key: key(q.question), from: q.fromSession }));
+  const out: Record<string, string> = {};
+  for (const r of s.feedback.perQuestion) {
+    const k = key(r.prompt);
+    const hit = known.find((x) => x.from?.sessionId === sessionId && x.from.questionId === r.questionId) || known.find((x) => x.key === k);
+    if (hit) out[r.questionId] = hit.id;
+  }
+  return out;
+}
+
+/** Save the questions (and model answers) of a graded session to the Study Hub, grouped under "Mock interview questions" by skill. */
+export function saveFromSession(sessionId: string, questionIds?: string[]): { added: number; skipped: number; saved: Record<string, string> } {
+  const s = store.get<Session>('sessions', sessionId);
+  if (!s?.feedback) throw new Error('This session has no feedback yet.');
+  const already = savedFromSession(sessionId);
+  const add: StudyQuestion[] = [];
+  let skipped = 0;
+  for (const r of s.feedback.perQuestion) {
+    if (questionIds && !questionIds.includes(r.questionId)) continue;
+    if (already[r.questionId]) {
+      skipped++;
+      continue;
+    }
+    const answer = r.modelAnswer?.trim();
+    if (!answer) {
+      skipped++;
+      continue;
+    }
+    const bank = getQuestion(r.questionId);
+    const skill = firstSkill(bank);
+    const id = uid('sq');
+    add.push({
+      id, technology: MOCK_TECHNOLOGY, topic: skill ? skillLabel(skill.id) : 'General', subtopic: 'General',
+      type: 'scenario', difficulty: bank?.difficulty ?? 2, levels: ['mid', 'senior'],
+      question: r.prompt, answer: answer.slice(0, 8000), pros: [], cons: [], mistakes: [],
+      followUps: (r.followupAnswers || []).filter((f) => f.question && f.answer).map((f) => ({ question: f.question, answer: f.answer })),
+      keywords: skill?.keywords.map((k) => k.toLowerCase()) ?? [], sources: [], verification: 'unchecked', origin: 'mock',
+      fromSession: { sessionId, questionId: r.questionId },
+    });
+    already[r.questionId] = id;
+  }
+  if (add.length) store.putMany('studyquestions', add);
+  return { added: add.length, skipped, saved: already };
 }

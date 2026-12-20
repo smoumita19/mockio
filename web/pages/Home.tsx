@@ -224,10 +224,11 @@ export default function Home({ kind: wantedKind, folderId }: { kind?: string; fo
                 <div className="row" key={a.id}>
                   <span className="badge accent">{roundLabel(a)}</span>
                   <span>{roleLabel(a)}</span>
+                  {a.stale && <span className="badge warn" title="Well past its time budget">abandoned?</span>}
                   <small>{a.format === 'drill' ? '15-min drill' : 'full round'} · {a.mode} · started {new Date(a.startedAt).toLocaleString()}</small>
                   <span className="spacer" />
                   <button className="small primary" onClick={() => go(`/session/${a.id}`)}>Continue</button>
-                  <button className="small ghost danger" onClick={() => api.deleteSession(a.id).then(load)}>Discard</button>
+                  <button className="small ghost danger" onClick={() => api.deleteSession(a.id).then(load)} title="Stop this session and delete it">Stop &amp; delete</button>
                 </div>
               ))}
           </div>

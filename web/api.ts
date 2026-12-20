@@ -39,6 +39,9 @@ export interface SessionSummary {
   format: 'drill' | 'round';
   mode: 'mock' | 'coaching';
   status: 'active' | 'completed';
+  /** Active, and well past its time budget: probably left behind. */
+  stale?: boolean;
+  durationMin?: number;
   demo: boolean;
   startedAt: number;
   endedAt?: number;
@@ -148,6 +151,8 @@ export const api = {
     return j as { audioId: string };
   },
   transcribe: (id: string, audioId: string) => req<WhisperResult>('POST', `/api/sessions/${id}/audio/${audioId}/transcribe`),
+  savedFromSession: (id: string) => req<Record<string, string>>('GET', `/api/sessions/${id}/saved`),
+  saveToStudy: (id: string, questionIds?: string[]) => req<{ added: number; skipped: number; saved: Record<string, string> }>('POST', `/api/sessions/${id}/save-to-study`, { questionIds }),
   deleteSession: (id: string) => req('DELETE', `/api/sessions/${id}`),
   runCode: (b: { sessionId: string; problemId: string; code: string; language: Language }) =>
     req<NonNullable<Session['artifacts']['lastRun']>>('POST', '/api/code/run', b),

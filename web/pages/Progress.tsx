@@ -126,10 +126,18 @@ export default function Progress({ tab = 'review' }: { tab?: 'review' | 'trends'
                   {s.isRetest ? <span className="badge warn">retest</span> : s.format === 'drill' ? <span className="badge">drill</span> : <span className="badge">round</span>}{' '}
                   <span className="badge">{s.mode}</span> {s.loopId && <span className="badge info">loop</span>} {s.demo && <span className="badge warn">demo</span>}
                 </td>
-                <td>{s.signal || <span className="muted">{s.status}</span>}</td>
+                <td>{s.signal || <span className="muted">{s.stale ? 'abandoned?' : s.status}</span>}</td>
                 <td>{s.scores ? s.scores.join(' / ') : '—'}</td>
                 <td>{s.hints}</td>
-                <td>{s.status === 'completed' ? <a href={`#/review/${s.id}`}>Review</a> : <a href={`#/session/${s.id}`}>Continue</a>}</td>
+                <td>
+                  <span className="row" style={{ gap: '0.75rem', flexWrap: 'nowrap' }}>
+                    {s.status === 'completed' ? <a href={`#/review/${s.id}`}>Review</a> : <a href={`#/session/${s.id}`}>Continue</a>}
+                    <button className="small ghost danger" title={s.status === 'completed' ? 'Delete this session' : 'Stop this session and delete it'}
+                      onClick={() => confirm(s.status === 'completed' ? 'Delete this session and its feedback?' : 'Stop this unfinished session and delete it?') && api.deleteSession(s.id).then(load)}>
+                      {s.status === 'completed' ? 'Delete' : 'Stop & delete'}
+                    </button>
+                  </span>
+                </td>
               </tr>
             ))}
             {!shownSessions.length && <tr><td colSpan={8} className="muted">No sessions yet.</td></tr>}

@@ -23,6 +23,8 @@ export default function Review({ id }: { id: string }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [before, setBefore] = useState<Session | null>(null);
+  const [saved, setSaved] = useState<Record<string, string>>({});
+  const [saveNote, setSaveNote] = useState('');
 
   useEffect(() => {
     api.session(id).then(async (v) => {
@@ -31,6 +33,7 @@ export default function Review({ id }: { id: string }) {
       if (v.session.retryOf) api.session(v.session.retryOf.sessionId).then((o) => setBefore(o.session)).catch(() => {});
       if (v.session.loopId) api.loops().then((ls) => setLoop(ls.find((l) => l.id === v.session.loopId) || null));
       api.progress().then(setItems);
+      api.savedFromSession(id).then(setSaved).catch(() => {});
     }).catch((e) => setErr(e.message));
   }, [id]);
 
@@ -43,6 +46,20 @@ export default function Review({ id }: { id: string }) {
   const itemFor = (skill: string) => items.find((p) => f.createdProgressIds.includes(p.id) && p.skill === skill) || items.find((p) => p.role === s.role && p.skill === skill);
 
   const studyId = (questionId: string) => view.questions.find((q) => q.id === questionId)?.generated?.studyId;
+
+  const saveToStudy = async (questionIds?: string[]) => {
+    setBusy(true);
+    setErr('');
+    try {
+      const r = await api.saveToStudy(id, questionIds);
+      setSaved(r.saved);
+      setSaveNote(r.added ? `Saved ${r.added} question${r.added === 1 ? '' : 's'} to the Study Hub under "Mock interview questions".` : 'Nothing new to save: these are already in the Study Hub, or have no model answer.');
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const retry = async (questionId: string) => {
     setBusy(true);
@@ -201,12 +218,22 @@ export default function Review({ id }: { id: string }) {
       </div>
 
       <div className="card">
-        <h2>Question by question</h2>
+        <div className="row">
+          <h2 style={{ margin: 0 }}>Question by question</h2>
+          <span className="spacer" />
+          {f.perQuestion.some((q) => q.modelAnswer && !saved[q.questionId]) && (
+            <button className="small" disabled={busy} title="Save every question with its model answer to the Study Hub" onClick={() => saveToStudy()}>Save all to Study Hub</button>
+          )}
+        </div>
+        {saveNote && <div className="notice good" style={{ marginTop: 8 }}>{saveNote} <a href="#/study">Open Study Hub</a></div>}
         {f.perQuestion.map((q, qi) => (
           <div key={q.questionId} className="qblock">
             <div className="row" style={{ alignItems: 'flex-start' }}>
               <p style={{ margin: 0, flex: 1 }}><strong>{qi + 1}. {q.prompt}</strong></p>
               {studyId(q.questionId) && <a className="btn small" href={`#/study/${studyId(q.questionId)}`}>Study this</a>}
+              {saved[q.questionId]
+                ? !studyId(q.questionId) && <a className="btn small" href={`#/study/${saved[q.questionId]}`}>Saved ✓ Open</a>
+                : q.modelAnswer && <button className="small" disabled={busy} onClick={() => saveToStudy([q.questionId])}>Save to Study Hub</button>}
               <button className="small" disabled={busy} onClick={() => retry(q.questionId)}>Retry</button>
             </div>
             {q.wentWell && <p className="went-well">✓ <strong>Went well:</strong> <CodeText text={q.wentWell} /></p>}
