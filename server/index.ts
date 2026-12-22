@@ -30,13 +30,16 @@ import {
 import { candidateBackground, deleteResume, extractResume, getResume, readResume, saveResume, suggestRole } from './engine/resume.js';
 import { askNotes, clearChat, getChat } from './engine/notesChat.js';
 import { answerQuiz, finishQuiz, getQuiz, quizOverview, startQuiz } from './engine/quiz.js';
-import { deleteStudyQuestion, importStudy, rateStudy, saveFromSession, savedFromSession, studyOverview, updateStudy } from './engine/study.js';
+import { createStudyQuestion, deleteStudyQuestion, editStudyQuestion, getStudyQuestion, importStudy, rateStudy, saveFromSession, savedFromSession, setStarterPack, studyOverview, updateStudy } from './engine/study.js';
+import { allCardProgress, allExtras, drawAhead, drawDiagram, dropCards, forgetExtras, pictureStatus, rateCard, stopDrawingAhead, writeCards } from './engine/studyExtras.js';
+import { previewSheets, readSheets, saveSheets } from './engine/sheets.js';
 import { folderWorkbook } from './excel.js';
 import { chatPdf, folderPdf } from './notesPdf.js';
 
 const app = express();
 app.use('/api/import', express.json({ limit: '100mb' })); // backups include all notes
 app.use('/api/study/import', express.json({ limit: '20mb' }));
+app.use('/api/study/sheets', express.json({ limit: '45mb' })); // a 30 MB spreadsheet, sent as base64
 app.use(express.json({ limit: '5mb' }));
 
 const wrap = (fn: (req: express.Request, res: express.Response) => any) => async (req: express.Request, res: express.Response) => {
@@ -445,14 +448,29 @@ app.delete('/api/notes/pdfs/:id/terms/:termId', wrap((req) => {
 }));
 
 // ── Study Hub ──────────────────────────────────────────────────────────
-app.get('/api/study', wrap(() => studyOverview()));
+app.get('/api/study', wrap(() => ({ ...studyOverview(), extras: allExtras(), cards: allCardProgress() })));
 app.post('/api/study/import', wrap((req) => importStudy(req.body || {})));
+app.put('/api/study/starter-pack', wrap((req) => setStarterPack(req.body?.show)));
+app.post('/api/study/sheets/read', wrap((req) => readSheets(req.body || {})));
+app.post('/api/study/sheets/preview', wrap((req) => previewSheets(req.body || {})));
+app.post('/api/study/sheets/save', wrap((req) => saveSheets(req.body || {})));
+app.post('/api/study/questions', wrap((req) => createStudyQuestion(req.body)));
+app.put('/api/study/questions/:id/content', wrap((req) => editStudyQuestion(req.params.id as string, req.body)));
 app.put('/api/study/questions/:id', wrap((req) => updateStudy(req.params.id as string, req.body || {})));
 app.post('/api/study/questions/:id/attempt', wrap((req) => rateStudy(req.params.id as string, req.body?.result)));
 app.delete('/api/study/questions/:id', wrap((req) => {
+  const q = getStudyQuestion(req.params.id as string);
   deleteStudyQuestion(req.params.id as string);
+  forgetExtras(req.params.id as string, q);
   return { ok: true };
 }));
+app.post('/api/study/questions/:id/diagram', wrap((req) => drawDiagram(req.params.id as string, req.body || {})));
+app.delete('/api/study/questions/:id/cards', wrap((req) => dropCards(req.params.id as string)));
+app.post('/api/study/pictures', wrap((req) => drawAhead(req.body || {})));
+app.get('/api/study/pictures', wrap((req) => pictureStatus(req.query.since)));
+app.delete('/api/study/pictures', wrap(() => stopDrawingAhead()));
+app.post('/api/study/cards/write', wrap((req) => writeCards(req.body || {})));
+app.post('/api/study/cards/:id/review', wrap((req) => rateCard(req.params.id, req.body?.rating)));
 
 // ── Backup ─────────────────────────────────────────────────────────────
 app.get('/api/export', (_req, res) => {

@@ -456,6 +456,8 @@ export interface Settings {
   apiKeys?: Record<string, string>;
   /** Browser-safe view of which keys are saved (masked), with the same keys as apiKeys. */
   apiKeysSet?: Record<string, string>;
+  /** Show the built-in Study Hub questions. Hiding them keeps the progress on them. Default true. */
+  studyStarterPack?: boolean;
 }
 
 /** Interview style: changes the question mix, interviewer tone and grading bar. */
@@ -704,7 +706,7 @@ export interface QuizOverview {
 
 // ── Study Hub ──────────────────────────────────────────────────────────
 export type StudyLevel = 'junior' | 'mid' | 'senior';
-export type StudyType = 'concept' | 'comparison' | 'scenario';
+export type StudyType = 'concept' | 'comparison' | 'scenario' | 'choice';
 
 /**
  * Where the content stands. 'checked': written by AI and checked against the listed sources.
@@ -721,12 +723,14 @@ export interface StudyQuestion {
   difficulty: 1 | 2 | 3;
   levels: StudyLevel[];
   question: string;
-  /** Short enough to say aloud. The long fields below use the Markdown subset in shared/markdown.ts. */
+  /** Short enough to say aloud. The long fields below use the Markdown subset in shared/markdown.ts. Empty for an imported question whose answer is still to be written. */
   answer: string;
   simple?: string;
   internals?: string;
   example?: string;
   code?: string;
+  /** A picture from the user's own material: Mermaid source, a diagram drawn with characters, or an image link. */
+  diagram?: string;
   pros: string[];
   cons: string[];
   alternatives?: string;
@@ -738,9 +742,126 @@ export interface StudyQuestion {
   verification: StudyVerification;
   /** Date (YYYY-MM-DD) the content was last checked against its sources. */
   checkedOn?: string;
-  origin: 'built-in' | 'import' | 'mock';
+  origin: 'built-in' | 'import' | 'mock' | 'manual';
   /** For origin 'mock': the interview question this was saved from. */
   fromSession?: { sessionId: string; questionId: string };
+  /** For type 'choice': the options, and the index of the right one. `answer` still holds the explained answer. */
+  choices?: string[];
+  correct?: number;
+  /** The priority the user's own material gives it, as written there (for example "P0" or "High"). */
+  priority?: string;
+  /** For origin 'import': where it came from, so importing the same sheet again updates it instead of adding a copy. */
+  from?: StudySourceRef;
+  /** The user changed it in Mockio, so a later import of the same sheet leaves it alone. */
+  edited?: boolean;
+  updatedAt?: number;
+}
+
+/** A row in a spreadsheet. `book` is the Google Sheets id, or the file name without its extension. */
+export interface StudySourceRef {
+  book: string;
+  bookName: string;
+  sheet: string;
+  row: number;
+}
+
+// ── Study Hub import from spreadsheets ─────────────────────────────────
+/**
+ * What a worksheet holds. 'qa': a question and its answer per row. 'cards': a term or comparison with notes, but no question.
+ * 'choice': multiple choice. 'skip': nothing to import.
+ */
+export type SheetKind = 'qa' | 'cards' | 'choice' | 'skip';
+export const SHEET_KIND_LABELS: Record<SheetKind, string> = { qa: 'Questions and answers', cards: 'Revision cards (term and notes)', choice: 'Multiple choice', skip: 'Do not import' };
+
+/** The Study Hub field a column fills. '' means the column is not imported. */
+export type SheetField =
+  | '' | 'technology' | 'topic' | 'subtopic' | 'question' | 'answer' | 'simple' | 'internals' | 'example' | 'code' | 'keyPoint'
+  | 'pros' | 'cons' | 'alternatives' | 'mistakes' | 'followUps' | 'difficulty' | 'levels' | 'type' | 'keywords' | 'sources'
+  | 'status' | 'priority' | 'option' | 'correct' | 'explanation' | 'diagram';
+
+export const SHEET_FIELD_LABELS: Record<Exclude<SheetField, ''>, string> = {
+  technology: 'Subject', topic: 'Topic', subtopic: 'Subtopic', question: 'Question (or term)', answer: 'Answer', simple: 'Simple explanation',
+  internals: 'How it works inside', example: 'Example', code: 'Code', keyPoint: 'Key point to remember', pros: 'Advantages', cons: 'Disadvantages',
+  alternatives: 'Alternatives', mistakes: 'Common mistakes', followUps: 'Follow-up questions', difficulty: 'Difficulty', levels: 'Level', type: 'Question type',
+  keywords: 'Keywords', sources: 'Links', status: 'My status', priority: 'Priority', option: 'Answer option', correct: 'Correct option', explanation: 'Explanation', diagram: 'Diagram',
+};
+
+export interface SheetColumn {
+  /** 0-based column index; letter is the spreadsheet name ("A"). */
+  index: number;
+  letter: string;
+  header: string;
+  /** A few example values from the data rows. */
+  samples: string[];
+  field: SheetField;
+  /** Why this field was chosen, shown to the user. */
+  why?: string;
+}
+
+/** How Mockio reads one worksheet. The server guesses it and the user can change any part before importing. */
+export interface SheetPlan {
+  sheet: string;
+  kind: SheetKind;
+  /** 1-based row of the column names; 0 if the sheet has none. Data starts on the next row. */
+  headerRow: number;
+  /** Rows with something in them below the header. */
+  rowCount: number;
+  columns: SheetColumn[];
+  /** Used when a row has no subject or topic of its own. */
+  technology: string;
+  topic: string;
+  /** Status values found in the sheet and the confidence each sets on first import. */
+  statusMap: Record<string, StudyConfidence>;
+  /** How sure the guess is, and what the user should check. */
+  confidence: 'high' | 'check';
+  notes: string[];
+}
+
+export interface StudyWorkbook {
+  /** Pass back to preview and save; kept on the server for an hour. */
+  bookId: string;
+  name: string;
+  source: 'xlsx' | 'csv' | 'google';
+  sheets: SheetPlan[];
+}
+
+export type ImportRowStatus = 'new' | 'update' | 'same' | 'kept' | 'duplicate' | 'similar' | 'invalid';
+export const IMPORT_ROW_LABELS: Record<ImportRowStatus, string> = {
+  new: 'New', update: 'Changed in the sheet', same: 'Already imported', kept: 'Edited in Mockio, kept', duplicate: 'Already in the Study Hub', similar: 'Close to one in the Study Hub', invalid: 'Has problems',
+};
+
+export interface ImportRow {
+  /** `<sheet>!<row>`, used to leave rows out. */
+  key: string;
+  sheet: string;
+  row: number;
+  status: ImportRowStatus;
+  technology: string;
+  topic: string;
+  question: string;
+  answer: string;
+  type: StudyType;
+  /** For 'duplicate', 'similar', 'update', 'same' and 'kept': the question it matches. */
+  matchId?: string;
+  matchQuestion?: string;
+  /** The match is a starter-pack question: the row can still be added, as the user's own version. */
+  matchBuiltIn?: boolean;
+  errors?: string[];
+  /** The confidence the sheet's status column would set; only for new questions. */
+  confidence?: StudyConfidence;
+}
+
+export interface StudyImportPreview {
+  rows: ImportRow[];
+  /** Rows that a save would write: new and changed ones, minus those left out. */
+  willAdd: number;
+  willUpdate: number;
+}
+
+export interface StudyImportSaved {
+  added: number;
+  updated: number;
+  skipped: number;
 }
 
 /** Study Hub group for questions saved from mock interview reviews. */
@@ -763,7 +884,7 @@ export const MASTERY_PASSES = 3;
 export const CONFIDENCE_CHOICES: StudyConfidence[] = ['not_started', 'learning', 'needs_revision', 'confident'];
 export const DIFFICULTY_LABELS: Record<StudyQuestion['difficulty'], string> = { 1: 'Easy', 2: 'Medium', 3: 'Hard' };
 export const STUDY_LEVEL_LABELS: Record<StudyLevel, string> = { junior: 'Junior', mid: 'Mid-level', senior: 'Senior' };
-export const STUDY_TYPE_LABELS: Record<StudyType, string> = { concept: 'Concept', comparison: 'Comparison', scenario: 'Scenario' };
+export const STUDY_TYPE_LABELS: Record<StudyType, string> = { concept: 'Concept', comparison: 'Comparison', scenario: 'Scenario', choice: 'Multiple choice' };
 
 export interface StudyAttempt {
   ts: number;
@@ -773,6 +894,50 @@ export interface StudyAttempt {
   sessionId?: string;
   /** False when it did not move the schedule: extra practice, or an interview graded without AI. */
   counted: boolean;
+}
+
+/** A picture the AI drew for a question, with what to look at in it. */
+export interface StudyDiagram {
+  /** 'svg': a picture of the thing itself. Missing: an early Mermaid flowchart, drawn again when next opened. */
+  format?: 'svg';
+  /** The SVG (or the Mermaid source of an early diagram). */
+  source: string;
+  /** One sentence on what the picture shows. */
+  caption: string;
+  /** Short things to notice. */
+  notes: string[];
+  at: number;
+}
+
+/** A flip card: one small thing to recall. Ids are "<question id>~<n>": "~q" and "~f0".. are made from the question, "~a0".. by the AI. */
+export interface StudyCard {
+  id: string;
+  questionId: string;
+  front: string;
+  back: string;
+  by: 'question' | 'ai';
+}
+
+/** Anki's four buttons. */
+export type CardRating = 'again' | 'hard' | 'good' | 'easy';
+export const CARD_RATINGS: [CardRating, string][] = [['again', 'Again'], ['hard', 'Hard'], ['good', 'Good'], ['easy', 'Easy']];
+
+/** The review schedule of one flip card (same id as the card). */
+export interface StudyCardProgress {
+  id: string;
+  box: number;
+  dueAt: number;
+  reviews: number;
+  lapses: number;
+  lastAt: number;
+}
+
+/** What the AI made for one question (same id as the question), kept so it is made only once. Never replaces the question's own content. */
+export interface StudyExtras {
+  id: string;
+  diagram?: StudyDiagram;
+  cards?: { front: string; back: string }[];
+  cardsAt?: number;
 }
 
 /** What the user has done with one question (same id as the question). Reading it records nothing. */

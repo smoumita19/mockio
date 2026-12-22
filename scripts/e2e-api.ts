@@ -11,6 +11,7 @@ import { createCanvas, PDFDocument } from '@napi-rs/canvas';
 import { readPdf } from '../server/pdf.js';
 import { loadStudyFiles, parseStudyFile } from '../server/content/studyFiles.js';
 import { filterStudy, NO_FILTER } from '../shared/studySearch.js';
+import { FAKE_GOOGLE_PORT, sheetChecks } from './e2e-sheets.js';
 
 const PORT = 5299;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -27,7 +28,7 @@ function ok(cond: any, msg: string) {
 }
 
 async function startServer() {
-  server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], { env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA }, stdio: 'ignore' });
+  server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], { env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, MOCKIO_GOOGLE_DOCS_URL: `http://127.0.0.1:${FAKE_GOOGLE_PORT}` }, stdio: 'ignore' });
   for (let i = 0; i < 60; i++) {
     try {
       await fetch(BASE + '/api/status');
@@ -353,6 +354,82 @@ async function fakeAi(reply: (prompt: string) => unknown | Promise<unknown>) {
 }
 const statusOf = async (method: string, url: string, body?: unknown) =>
   (await fetch(BASE + url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })).status;
+
+/** Diagrams the AI draws and flip cards, with their schedule. */
+async function visualChecks() {
+  const id = 'lru-cache';
+  ok((await statusOf('POST', `/api/study/questions/${id}/diagram`, {})) === 400, 'without an AI provider, no diagram is drawn');
+  let bad = 1;
+  const ai = await fakeAi((p) => {
+    if (/Draw ONE picture, as SVG/.test(p)) {
+      if (bad-- > 0) return { svg: "<svg viewBox='0 0 760 300'><script>alert(1)</script></svg>", caption: 'x', notes: [] };
+      return { svg: "```svg\n<svg viewBox='0 0 760 300'><rect width='760' height='300' fill='#fff'/><text x='24' y='36'>Map & list: a < b</text><circle r='12'/></svg>\n```", caption: 'A lookup moves the entry to the front.', notes: ['The map finds the node', 'The list keeps the order', 'The tail is evicted'] };
+    }
+    if (/write 3 to 6 flip cards/.test(p)) return { questions: [{ n: 0, cards: [{ front: 'What does an LRU cache evict first?', back: 'The **least recently used** entry.' }, { front: 'Which two structures make get O(1)?', back: 'A **hash map** and a **doubly linked list**.' }, { front: 'no', back: '' }] }] };
+    return {};
+  });
+  try {
+    const d = await call('POST', `/api/study/questions/${id}/diagram`, {});
+    ok(d.diagram?.format === 'svg' && d.diagram.source.startsWith('<svg xmlns=') && !/```|script/.test(d.diagram.source) && d.diagram.notes.length === 3, 'a picture with a script in it is refused and drawn again, and its fences are removed');
+    ok(/Map &amp; list: a &lt; b/.test(d.diagram.source), 'a bare & or < in its text is escaped, so the picture still shows');
+    const asked = ai.prompts.length;
+    const again = await call('POST', `/api/study/questions/${id}/diagram`, {});
+    ok(ai.prompts.length === asked && again.diagram.at === d.diagram.at, 'a diagram is drawn once, then kept');
+    await call('POST', `/api/study/questions/${id}/diagram`, { redo: true, problem: 'not valid XML' });
+    ok(ai.prompts.length === asked + 1 && /could not be shown: not valid XML/.test(ai.prompts.at(-1)!), 'drawing again tells the AI why the last one failed');
+
+    // Drawing ahead in the background.
+    const t0 = Date.now();
+    const others = (await call('GET', '/api/study')).questions.filter((q: any) => q.origin === 'built-in' && q.id !== id).slice(0, 3).map((q: any) => q.id);
+    const queued = await call('POST', '/api/study/pictures', { ids: [id, ...others] });
+    ok(queued.waiting + queued.drawing === 3, 'pictures can be drawn ahead, and questions that have one are left out');
+    let st: any;
+    for (let i = 0; i < 100; i++) {
+      st = await call('GET', `/api/study/pictures?since=${t0}`);
+      if (!st.waiting && !st.drawing) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    ok(st.done.length === 3 && others.every((o: string) => st.done.some((x: any) => x.id === o && x.diagram.format === 'svg')), 'they are drawn in the background, and reported when done');
+    await call('POST', '/api/study/pictures', { ids: others });
+    ok((await call('DELETE', '/api/study/pictures')).waiting === 0, 'and the queue can be stopped');
+
+    const before = (await call('GET', '/api/study')).questions.find((q: any) => q.id === id);
+    ok((await statusOf('POST', '/api/study/cards/write', { ids: [] })) === 400 && (await statusOf('POST', '/api/study/cards/write', { ids: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] })) === 400, 'cards are written for one to six questions at a time');
+    const w = await call('POST', '/api/study/cards/write', { ids: [id] });
+    ok(w.extras[0].cards.length === 2, 'the AI writes small cards, and empty ones are dropped');
+    const hub = await call('GET', '/api/study');
+    ok(hub.extras[id].diagram && hub.extras[id].cards.length === 2 && JSON.stringify(hub.questions.find((q: any) => q.id === id)) === JSON.stringify(before), 'both are kept beside the question, which is unchanged');
+    const asked2 = ai.prompts.length;
+    await call('POST', '/api/study/cards/write', { ids: [id] });
+    ok(ai.prompts.length === asked2, 'a question that has AI cards is not written again');
+
+    const card = `${id}~a0`;
+    const DAY = 86400000;
+    const good = await call('POST', `/api/study/cards/${encodeURIComponent(card)}/review`, { rating: 'good' });
+    ok(good.box === 0 && Math.abs(good.dueAt - Date.now() - DAY) < 60000 && good.reviews === 1, 'Good on a new card: back tomorrow');
+    const easy = await call('POST', `/api/study/cards/${encodeURIComponent(card)}/review`, { rating: 'easy' });
+    ok(easy.box === 2 && Math.abs(easy.dueAt - Date.now() - 7 * DAY) < 60000, 'Easy jumps two steps');
+    const lapse = await call('POST', `/api/study/cards/${encodeURIComponent(card)}/review`, { rating: 'again' });
+    ok(lapse.lapses === 1 && lapse.dueAt - Date.now() < 11 * 60000, 'Again: back in ten minutes, and counted as a lapse');
+    ok((await statusOf('POST', `/api/study/cards/${encodeURIComponent(card)}/review`, { rating: 'maybe' })) === 400 && (await statusOf('POST', `/api/study/cards/${encodeURIComponent(`${id}~a9`)}/review`, { rating: 'good' })) === 400, 'bad ratings and unknown cards are refused');
+    ok((await statusOf('POST', `/api/study/cards/${encodeURIComponent(`${id}~q`)}/review`, { rating: 'hard' })) === 400, 'cards made from the question itself are not used while AI cards replace them');
+  } finally {
+    await ai.close();
+  }
+  const dropped = await call('DELETE', `/api/study/questions/${id}/cards`);
+  const hub2 = await call('GET', '/api/study');
+  ok(!dropped.cards && dropped.diagram && !hub2.cards[`${id}~a0`], 'AI cards can be dropped, with their reviews; the diagram stays');
+  const self = await call('POST', `/api/study/cards/${encodeURIComponent(`${id}~q`)}/review`, { rating: 'good' });
+  ok(self.reviews === 1, 'and the cards made from the question are used again');
+
+  const mine = await call('POST', '/api/study/questions', { technology: 'Visual', topic: 'Test', question: 'What does a reverse proxy do for a web app?', answer: 'It receives requests and forwards them.', diagram: 'flowchart LR\n  A --> B' });
+  ok(mine.diagram === 'flowchart LR\n  A --> B', 'a question can be written with its own diagram');
+  const cleared = await call('PUT', `/api/study/questions/${mine.id}/content`, { technology: 'Visual', topic: 'Test', question: mine.question, answer: mine.answer, diagram: '' });
+  ok(cleared.diagram === undefined, 'and the diagram can be removed');
+  await call('POST', `/api/study/cards/${encodeURIComponent(`${mine.id}~q`)}/review`, { rating: 'good' });
+  await call('DELETE', `/api/study/questions/${mine.id}`);
+  ok(!(await call('GET', '/api/study')).cards[`${mine.id}~q`], 'deleting a question deletes its card reviews');
+}
 
 async function studyChecks() {
   const file = loadStudyFiles();
@@ -1148,6 +1225,14 @@ async function main() {
   // 23. Study Hub: content, search, reviews, import and interviews.
   console.log('\n23. Study Hub (local fake AI, no cost)');
   await studyChecks();
+
+  // 23a. Diagrams and flip cards.
+  console.log('\n23a. Study Hub diagrams and flip cards (local fake AI, no cost)');
+  await visualChecks();
+
+  // 23b. Study Hub import from spreadsheets and Google Sheets, and questions written by hand.
+  console.log('\n23b. Study Hub spreadsheet import (local stand-in for Google Sheets)');
+  await sheetChecks(call, statusOf, ok);
 
   // 24. Optional: one real Claude-backed drill.
   if (process.env.E2E_AI) {

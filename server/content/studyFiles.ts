@@ -8,8 +8,10 @@ import type { StudyLevel, StudyQuestion, StudyType } from '../../shared/types.js
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'study');
 const LEVELS: StudyLevel[] = ['junior', 'mid', 'senior'];
-const TYPES: StudyType[] = ['concept', 'comparison', 'scenario'];
-const DIFFICULTY: Record<string, 1 | 2 | 3> = { '1': 1, '2': 2, '3': 3, easy: 1, medium: 2, hard: 3 };
+const TYPES: StudyType[] = ['concept', 'comparison', 'scenario', 'choice'];
+export const DIFFICULTY: Record<string, 1 | 2 | 3> = {
+  '1': 1, '2': 2, '3': 3, easy: 1, medium: 2, hard: 3, beginner: 1, basic: 1, intermediate: 2, moderate: 2, advanced: 3, expert: 3, difficult: 3,
+};
 const MAX = 8000;
 
 const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
@@ -33,17 +35,24 @@ function sources(v: unknown, errors: string[]): StudyQuestion['sources'] {
 }
 
 /** Turn loose fields (any letter case, spaces or dashes in the names) into a question, with the reasons it cannot be used. */
-export function cleanStudyQuestion(input: unknown): { question: Omit<StudyQuestion, 'id' | 'verification' | 'origin'>; errors: string[] } {
+/** `answerOptional`: a spreadsheet may list questions whose answers are still to be written. */
+export function cleanStudyQuestion(input: unknown, opts: { answerOptional?: boolean } = {}): { question: Omit<StudyQuestion, 'id' | 'verification' | 'origin'>; errors: string[] } {
   const errors: string[] = [];
   const raw: Record<string, unknown> = {};
   if (input && typeof input === 'object' && !Array.isArray(input)) for (const [k, v] of Object.entries(input)) raw[k.toLowerCase().replace(/[^a-z]/g, '')] = v;
   else errors.push('Not a question record');
-  for (const [k, label] of [['technology', 'technology'], ['topic', 'topic'], ['question', 'question'], ['answer', 'answer']]) if (!text(raw[k])) errors.push(`Missing ${label}`);
+  for (const [k, label] of [['technology', 'technology'], ['topic', 'topic'], ['question', 'question'], ...(opts.answerOptional ? [] : [['answer', 'answer']])]) if (!text(raw[k])) errors.push(`Missing ${label}`);
   for (const [k, v] of Object.entries(raw)) if (typeof v === 'string' && v.length > MAX) errors.push(`${k} is longer than ${MAX} characters`);
   const difficulty = text(raw.difficulty).toLowerCase() || '2';
   if (!DIFFICULTY[difficulty]) errors.push(`Difficulty must be easy, medium or hard (or 1 to 3), not "${difficulty.slice(0, 20)}"`);
-  const type = (text(raw.type).toLowerCase() || 'concept') as StudyType;
+  const choices = Array.isArray(raw.choices) ? raw.choices.map(text) : list(raw.choices);
+  const type = (text(raw.type).toLowerCase() || (choices.length ? 'choice' : 'concept')) as StudyType;
   if (!TYPES.includes(type)) errors.push(`Type must be ${TYPES.join(', ')}, not "${type.slice(0, 20)}"`);
+  const correct = text(raw.correct) ? Number(raw.correct) : NaN;
+  if (type === 'choice') {
+    if (choices.length < 2 || choices.length > 8 || choices.some((c) => !c)) errors.push('A multiple-choice question needs 2 to 8 options, none of them empty');
+    else if (!Number.isInteger(correct) || correct < 0 || correct >= choices.length) errors.push('Say which option is right');
+  }
   const levels = list(raw.levels, /[,|\n]/).map((l) => l.toLowerCase()) as StudyLevel[];
   const badLevel = levels.find((l) => !LEVELS.includes(l));
   if (badLevel) errors.push(`Level must be ${LEVELS.join(', ')}, not "${badLevel.slice(0, 20)}"`);
@@ -56,8 +65,11 @@ export function cleanStudyQuestion(input: unknown): { question: Omit<StudyQuesti
       question: text(raw.question), answer: text(raw.answer),
       simple: opt('simple') || opt('simpleexplanation'), internals: opt('internals') || opt('internalworking'), example: opt('example') || opt('practicalexample'),
       code: (opt('code') || opt('codeexample'))?.replace(/^```\w*\n|\n```$/g, ''),
+      ...(opt('diagram') ? { diagram: opt('diagram')!.replace(/^```\w*\n|\n```$/g, '') } : {}),
       pros: list(raw.pros ?? raw.advantages), cons: list(raw.cons ?? raw.disadvantages), alternatives: opt('alternatives'), mistakes: list(raw.mistakes ?? raw.commonmistakes),
       followUps: followUps(raw.followups), keywords: list(raw.keywords, /[,|\n]/).map((k) => k.toLowerCase()), sources: sources(raw.sources ?? [], errors),
+      ...(type === 'choice' ? { choices: choices.map((c) => c.slice(0, 500)), correct } : {}),
+      ...(text(raw.priority) ? { priority: text(raw.priority).slice(0, 20) } : {}),
     },
   };
 }

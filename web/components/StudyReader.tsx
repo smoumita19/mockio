@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api';
-import type { QuizVerdict, StudyAttempt, StudyProgress, StudyQuestion } from '../../shared/types';
+import type { QuizVerdict, StudyAttempt, StudyExtras, StudyProgress, StudyQuestion } from '../../shared/types';
 import { CONFIDENCE_CHOICES, CONFIDENCE_LABELS, DIFFICULTY_LABELS, MASTERY_PASSES, STUDY_LEVEL_LABELS, STUDY_TYPE_LABELS } from '../../shared/types';
 import { isDue } from '../../shared/studySearch';
-import Markdown from './Markdown';
+import { AnswerDiagram } from './Diagram';
+import Markdown, { Blocks } from './Markdown';
+import { parseMarkdown, type Block, type Inline } from '../../shared/markdown';
 import Segmented from './Segmented';
 
 export type StudyView = 'quick' | 'deep' | 'test';
@@ -18,13 +20,21 @@ const RATINGS: [QuizVerdict, string][] = [['wrong', 'Missed it'], ['partly', 'Pa
 /** Saves a change and says whether it worked. */
 export type SaveProgress = (change: Promise<StudyProgress>) => Promise<boolean>;
 
+const letter = (i: number) => String.fromCharCode(65 + i);
+/** A multiple-choice question with usable options. */
+export const isChoice = (q: StudyQuestion) => q.type === 'choice' && !!q.choices?.length && q.correct !== undefined && !!q.choices[q.correct];
+
 const dueText = (p?: StudyProgress) =>
   !p?.dueAt ? '' : isDue(p) ? 'Due for review now' : `Next review ${new Date(p.dueAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
 
 /** One question with its answer. Give it a `key` of question and view, so that each starts fresh. */
-export default function StudyReader({ q, p, view, setView, at, total, onPrev, onNext, save, onDelete }: {
+export default function StudyReader({ q, p, extras, ai, onExtras, view, setView, at, total, onPrev, onNext, save, onDelete, onEdit }: {
   q: StudyQuestion;
   p?: StudyProgress;
+  extras?: StudyExtras;
+  /** Whether an AI provider is connected, for diagrams. */
+  ai: boolean;
+  onExtras: (x: StudyExtras) => void;
   view: StudyView;
   setView: (v: StudyView) => void;
   at: number;
@@ -33,8 +43,11 @@ export default function StudyReader({ q, p, view, setView, at, total, onPrev, on
   onNext?: () => void;
   save: SaveProgress;
   onDelete: () => void;
+  onEdit: () => void;
 }) {
-  const [shown, setShown] = useState(view !== 'test');
+  const choice = isChoice(q);
+  const [shown, setShown] = useState(view !== 'test' && !choice);
+  const [picked, setPicked] = useState<number | null>(null);
   const [rating, setRating] = useState<'' | 'saving' | 'saved'>('');
   const heading = useRef<HTMLHeadingElement>(null);
   const bookmark = () => save(api.updateStudy(q.id, { bookmarked: !p?.bookmarked }));
@@ -42,6 +55,13 @@ export default function StudyReader({ q, p, view, setView, at, total, onPrev, on
     if (rating) return;
     setRating('saving');
     setRating((await save(api.rateStudy(q.id, r))) ? 'saved' : '');
+  };
+  /** Choosing an option shows the answer and records the result, once per opening. */
+  const pick = (i: number) => {
+    if (shown || picked !== null) return;
+    setPicked(i);
+    setShown(true);
+    rate(i === q.correct ? 'right' : 'wrong');
   };
 
   useEffect(() => {
@@ -54,6 +74,11 @@ export default function StudyReader({ q, p, view, setView, at, total, onPrev, on
       const el = e.target as HTMLElement;
       if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
       if (e.key === 'b') bookmark();
+      if (choice) {
+        const n = Number(e.key);
+        if (!shown && n >= 1 && n <= q.choices!.length) pick(n - 1);
+        return;
+      }
       if (view !== 'test') return;
       if (e.key === ' ' && !shown && !/^(BUTTON|A|SUMMARY)$/.test(el.tagName)) {
         e.preventDefault();
@@ -79,6 +104,7 @@ export default function StudyReader({ q, p, view, setView, at, total, onPrev, on
         <div className="row">
           <span className="badge">{DIFFICULTY_LABELS[q.difficulty]}</span>
           <span className="badge">{STUDY_TYPE_LABELS[q.type]}</span>
+          {q.priority && <span className="badge accent" title="Priority">{q.priority}</span>}
           <small className="muted">{q.levels.map((l) => STUDY_LEVEL_LABELS[l]).join(', ')}</small>
           <span className="spacer" />
           <button className="small ghost" aria-pressed={!!p?.bookmarked} onClick={bookmark} title="Bookmark (b)">{p?.bookmarked ? '★ Bookmarked' : '☆ Bookmark'}</button>
@@ -86,19 +112,44 @@ export default function StudyReader({ q, p, view, setView, at, total, onPrev, on
         </div>
       </header>
 
+      {choice && <Options q={q} picked={picked} shown={shown} onPick={pick} />}
+      {choice && shown && (
+        <div className="study-rate" role="status">
+          {picked === null ? <span className="muted">Answer shown. Nothing was recorded.</span> : (
+            <>
+              <strong>{picked === q.correct ? 'Right.' : `Not quite. The answer is ${letter(q.correct!)}.`}</strong>
+              {rating === 'saved' && <span>{dueText(p)}.</span>}
+              {rating === 'saved' && onNext && <button className="small primary" onClick={onNext}>Next question</button>}
+            </>
+          )}
+        </div>
+      )}
       {shown ? (
         <>
           {q.simple && (
             <section className="study-simple">
-              <h3>In plain words</h3>
+              <h3><span aria-hidden>💡</span> In plain words</h3>
               <Markdown text={q.simple} />
             </section>
           )}
+          <AnswerDiagram q={q} extras={extras} ai={ai} onExtras={onExtras} />
           <section className="study-answer">
-            <h3>Interview answer</h3>
-            <Markdown text={q.answer} />
+            <h3>{choice ? 'Explanation' : 'Interview answer'}</h3>
+            {q.answer ? <Answer text={q.answer} terms={q.keywords} /> : <p className="muted">No answer yet. Your sheet lists this question without one. Practise it aloud, then write your answer with Edit.</p>}
           </section>
-          {view === 'test' && (
+          {q.mistakes.length > 0 && (
+            <section className="study-callout bad">
+              <h3><span aria-hidden>✕</span> Don't say or do</h3>
+              <Bullets items={q.mistakes} />
+            </section>
+          )}
+          {(q.pros.length > 0 || q.cons.length > 0) && (
+            <div className="study-proscons">
+              {q.pros.length > 0 && <section className="study-callout good"><h3><span aria-hidden>+</span> Advantages</h3><Bullets items={q.pros} /></section>}
+              {q.cons.length > 0 && <section className="study-callout warn"><h3><span aria-hidden>−</span> Disadvantages</h3><Bullets items={q.cons} /></section>}
+            </div>
+          )}
+          {view === 'test' && !choice && (
             <div className="study-rate" role="status">
               {rating === 'saved' ? (
                 <>
@@ -114,8 +165,13 @@ export default function StudyReader({ q, p, view, setView, at, total, onPrev, on
             </div>
           )}
           <Details q={q} open={view === 'deep'} />
-          <Footer q={q} p={p} save={save} onDelete={onDelete} />
+          <Footer q={q} p={p} save={save} onDelete={onDelete} onEdit={onEdit} />
         </>
+      ) : choice ? (
+        <div className="row">
+          <small className="muted">Choose an option, or press 1 to {q.choices!.length}.</small>
+          <button className="small ghost" onClick={() => setShown(true)}>Show the answer</button>
+        </div>
       ) : (
         <div>
           <p>Say your answer aloud first, as you would in an interview.</p>
@@ -126,10 +182,31 @@ export default function StudyReader({ q, p, view, setView, at, total, onPrev, on
   );
 }
 
-function Part({ title, open, children }: { title: string; open: boolean; children: ReactNode }) {
+/** The options of a multiple-choice question. Once answered, the right one and the one picked are marked. */
+function Options({ q, picked, shown, onPick }: { q: StudyQuestion; picked: number | null; shown: boolean; onPick: (i: number) => void }) {
   return (
-    <details className="study-part" open={open}>
-      <summary>{title}</summary>
+    <div className="quiz-options" role="group" aria-label="Options">
+      {q.choices!.map((c, i) => {
+        const state = !shown ? '' : i === q.correct ? 'right' : i === picked ? 'wrong' : 'off';
+        return (
+          <button key={i} className={state} disabled={shown} onClick={() => onPick(i)}>
+            <span><strong>{letter(i)}.</strong> {c}</span>
+            {state === 'right' && <span className="badge good">Right answer</span>}
+            {state === 'wrong' && <span className="badge bad">Your choice</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+type PartKind = 'inside' | 'example' | 'code' | 'alt' | 'follow';
+const PART_ICONS: Record<PartKind, string> = { inside: '⚙', example: '▶', code: '</>', alt: '⇄', follow: 'Q' };
+
+function Part({ title, kind, open, children }: { title: string; kind: PartKind; open: boolean; children: ReactNode }) {
+  return (
+    <details className={`study-part ${kind}`} open={open}>
+      <summary><span className="study-part-icon" aria-hidden>{PART_ICONS[kind]}</span><span>{title}</span></summary>
       <div>{children}</div>
     </details>
   );
@@ -137,28 +214,63 @@ function Part({ title, open, children }: { title: string; open: boolean; childre
 
 const Bullets = ({ items }: { items: string[] }) => <Markdown text={items.map((x) => `- ${x}`).join('\n')} />;
 
+/** Splits off the first sentence of a paragraph, if more follows it. */
+function firstSentence(runs: Inline[]): [Inline[], Inline[]] | null {
+  for (let i = 0; i < runs.length; i++) {
+    if (runs[i].code) continue;
+    const m = /[.!?](\s+)(?=[A-Z`"(])/.exec(runs[i].text);
+    if (!m) continue;
+    const cut = m.index + 1;
+    const lead = [...runs.slice(0, i), { ...runs[i], text: runs[i].text.slice(0, cut) }];
+    const restText = runs[i].text.slice(cut + m[1].length);
+    const rest = [...(restText ? [{ ...runs[i], text: restText }] : []), ...runs.slice(i + 1)];
+    return rest.length ? [lead, rest] : null;
+  }
+  return null;
+}
+
+/**
+ * The interview answer: its first sentence stands out as the short answer, and
+ * the key words are marked where they first appear.
+ */
+function Answer({ text, terms }: { text: string; terms: string[] }) {
+  const blocks = parseMarkdown(text);
+  const seen = new Set<string>();
+  const first = blocks[0];
+  const split = first?.type === 'p' ? firstSentence(first.text) : null;
+  if (!split) return <div className="study-answer-body"><Blocks blocks={blocks} terms={terms} seen={seen} /></div>;
+  const rest: Block[] = [{ type: 'p', text: split[1] }, ...blocks.slice(1)];
+  return (
+    <>
+      <div className="study-lead"><Blocks blocks={[{ type: 'p', text: split[0] }]} terms={terms} seen={seen} /></div>
+      <div className="study-answer-body"><Blocks blocks={rest} terms={terms} seen={seen} /></div>
+    </>
+  );
+}
+
 /** Everything behind the answer. Parts that a question does not have are left out. */
 function Details({ q, open }: { q: StudyQuestion; open: boolean }) {
-  const parts: [string, ReactNode][] = [];
-  if (q.internals) parts.push(['How it works inside', <Markdown text={q.internals} />]);
-  if (q.example) parts.push(['Practical example', <Markdown text={q.example} />]);
-  if (q.code) parts.push(['Code', <pre><code>{q.code}</code></pre>]);
-  if (q.pros.length) parts.push(['Advantages', <Bullets items={q.pros} />]);
-  if (q.cons.length) parts.push(['Disadvantages', <Bullets items={q.cons} />]);
-  if (q.alternatives) parts.push(['Alternatives and trade-offs', <Markdown text={q.alternatives} />]);
-  if (q.mistakes.length) parts.push(['Common mistakes', <Bullets items={q.mistakes} />]);
+  const parts: [string, PartKind, ReactNode][] = [];
+  if (q.internals) parts.push(['How it works inside', 'inside', <Markdown text={q.internals} />]);
+  if (q.example) parts.push(['Practical example', 'example', <Markdown text={q.example} />]);
+  if (q.code) parts.push(['Code', 'code', <pre><code>{q.code}</code></pre>]);
+  if (q.alternatives) parts.push(['Alternatives and trade-offs', 'alt', <Markdown text={q.alternatives} />]);
   return (
     <>
       {parts.length > 0 && (
         <section>
           <h3>More detail</h3>
-          {parts.map(([title, body]) => <Part key={title} title={title} open={open}>{body}</Part>)}
+          <div className="study-parts">
+            {parts.map(([title, kind, body]) => <Part key={title} title={title} kind={kind} open={open}>{body}</Part>)}
+          </div>
         </section>
       )}
       {q.followUps.length > 0 && (
         <section>
-          <h3>Follow-up questions</h3>
-          {q.followUps.map((f) => <Part key={f.question} title={f.question} open={open}><Markdown text={f.answer} /></Part>)}
+          <h3>Follow-up questions they may ask</h3>
+          <div className="study-parts">
+            {q.followUps.map((f) => <Part key={f.question} title={f.question} kind="follow" open={open}><Markdown text={f.answer} /></Part>)}
+          </div>
         </section>
       )}
     </>
@@ -166,7 +278,7 @@ function Details({ q, open }: { q: StudyQuestion; open: boolean }) {
 }
 
 /** What the user knows, past attempts, and where the answer comes from. */
-function Footer({ q, p, save, onDelete }: { q: StudyQuestion; p?: StudyProgress; save: SaveProgress; onDelete: () => void }) {
+function Footer({ q, p, save, onDelete, onEdit }: { q: StudyQuestion; p?: StudyProgress; save: SaveProgress; onDelete: () => void; onEdit: () => void }) {
   const confidence = p?.confidence || 'not_started';
   return (
     <footer className="study-foot">
@@ -189,6 +301,7 @@ function Footer({ q, p, save, onDelete }: { q: StudyQuestion; p?: StudyProgress;
       </div>
       <div className="row">
         <button className="small" onClick={() => save(api.updateStudy(q.id, { verified: !p?.verifiedAt }))}>{p?.verifiedAt ? 'Undo my check' : 'I checked this answer'}</button>
+        {q.origin !== 'built-in' && <button className="small" onClick={onEdit}>Edit</button>}
         {q.origin !== 'built-in' && <button className="small ghost danger" onClick={() => confirm('Delete this question and your progress on it?') && onDelete()}>Delete</button>}
       </div>
     </footer>
@@ -210,5 +323,8 @@ function CheckBadge({ q, p }: { q: StudyQuestion; p?: StudyProgress }) {
   if (p?.verifiedAt) return <span className="badge good">Checked by you</span>;
   if (q.verification === 'checked')
     return <span className="badge info" title="Written by AI. Its key facts were checked against the sources below, but no human expert has reviewed it.">AI-written, checked against sources {q.checkedOn}</span>;
-  return <span className="badge warn">{q.origin === 'import' ? 'Imported, not checked' : q.origin === 'mock' ? 'From a mock interview, AI-written, not checked' : 'AI-written, not checked'}</span>;
+  if (q.origin === 'manual') return <span className="badge good">Written by you</span>;
+  const text = q.origin === 'import' ? (q.from ? `Imported from ${q.from.bookName} › ${q.from.sheet}, not checked` : 'Imported, not checked')
+    : q.origin === 'mock' ? 'From a mock interview, AI-written, not checked' : 'AI-written, not checked';
+  return <span className="badge warn">{text}{q.edited ? ' (edited by you)' : ''}</span>;
 }

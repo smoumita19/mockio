@@ -11,10 +11,11 @@ export interface StudyFilter {
   level: StudyLevel | '';
   type: StudyType | '';
   confidence: StudyConfidence | '';
-  status: 'due' | 'bookmarked' | 'missed' | 'imported' | '';
+  priority: string;
+  status: 'due' | 'bookmarked' | 'missed' | 'imported' | 'mine' | '';
 }
 
-export const NO_FILTER: StudyFilter = { text: '', technology: '', topic: '', subtopic: '', difficulty: '', level: '', type: '', confidence: '', status: '' };
+export const NO_FILTER: StudyFilter = { text: '', technology: '', topic: '', subtopic: '', difficulty: '', level: '', type: '', confidence: '', priority: '', status: '' };
 
 export const isDue = (p?: StudyProgress) => p?.dueAt !== undefined && p.dueAt <= Date.now();
 
@@ -70,10 +71,12 @@ export function filterStudy(questions: StudyQuestion[], progress: Record<string,
       && (!f.level || q.levels.includes(f.level))
       && (!f.type || q.type === f.type)
       && (!f.confidence || (p?.confidence || 'not_started') === f.confidence)
+      && (!f.priority || q.priority === f.priority)
       && (f.status !== 'due' || isDue(p))
       && (f.status !== 'bookmarked' || !!p?.bookmarked)
       && (f.status !== 'missed' || p?.attempts.at(-1)?.result === 'wrong')
-      && (f.status !== 'imported' || q.origin === 'import');
+      && (f.status !== 'imported' || q.origin === 'import')
+      && (f.status !== 'mine' || q.origin === 'manual');
   });
   return search.length ? rank(list, search) : list;
 }

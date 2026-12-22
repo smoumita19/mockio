@@ -1,5 +1,5 @@
 import type {
-  PracticeSource, StudyAttempt, StudyConfidence, StudyImportResult, StudyProgress, StudyQuestion, CustomRole, AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Quiz, QuizOverview, Resume, WhisperResult, WhisperStatus,
+  PracticeSource, CardRating, StudyAttempt, StudyCardProgress, StudyExtras, StudyConfidence, StudyImportResult, StudyImportPreview, StudyImportSaved, StudyWorkbook, SheetPlan, StudyProgress, StudyQuestion, CustomRole, AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Quiz, QuizOverview, Resume, WhisperResult, WhisperStatus,
 } from '../shared/types';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -224,13 +224,53 @@ export const api = {
   deletePdf: (id: string) => req('DELETE', `/api/notes/pdfs/${id}`),
   updateTerm: (docId: string, t: NoteTerm) => req<NoteTerm>('PUT', `/api/notes/pdfs/${docId}/terms/${t.id}`, t),
   deleteTerm: (docId: string, termId: string) => req('DELETE', `/api/notes/pdfs/${docId}/terms/${termId}`),
-  study: () => req<{ questions: StudyQuestion[]; progress: Record<string, StudyProgress> }>('GET', '/api/study'),
+  /** `starterPack`: whether the built-in questions are shown; `hiddenBuiltIn`: how many are hidden when not. */
+  study: () => req<{ questions: StudyQuestion[]; progress: Record<string, StudyProgress>; starterPack: boolean; hiddenBuiltIn: number; extras: Record<string, StudyExtras>; cards: Record<string, StudyCardProgress> }>('GET', '/api/study'),
+  /** The AI's diagram of a question; drawn the first time, then kept. `redo` draws a new one, `problem` says why the last could not be shown. */
+  drawDiagram: (id: string, b: { redo?: boolean; problem?: string } = {}) => req<StudyExtras>('POST', `/api/study/questions/${id}/diagram`, b),
+  /** Draw pictures ahead in the background; `soon` puts them first. */
+  drawAhead: (ids: string[], soon = false) => req<{ waiting: number; drawing: number }>('POST', '/api/study/pictures', { ids, soon }),
+  /** Background drawing progress, and the pictures finished since `since`. */
+  pictureStatus: (since: number) => req<{ waiting: number; drawing: number; done?: StudyExtras[] }>('GET', `/api/study/pictures?since=${since}`),
+  stopDrawingAhead: () => req<{ waiting: number; drawing: number }>('DELETE', '/api/study/pictures'),
+  /** AI-written flip cards for up to six questions. */
+  writeCards: (ids: string[], redo = false) => req<{ extras: StudyExtras[] }>('POST', '/api/study/cards/write', { ids, redo }),
+  dropCards: (id: string) => req<StudyExtras>('DELETE', `/api/study/questions/${id}/cards`),
+  reviewCard: (id: string, rating: CardRating) => req<StudyCardProgress>('POST', `/api/study/cards/${encodeURIComponent(id)}/review`, { rating }),
+  setStarterPack: (show: boolean) => req<{ starterPack: boolean }>('PUT', '/api/study/starter-pack', { show }),
+  /** A question the user writes. Choice questions need `choices` and `correct` (0-based). */
+  createStudyQuestion: (q: StudyQuestionInput) => req<StudyQuestion>('POST', '/api/study/questions', q),
+  /** Change an imported, manual or saved question. Built-in ones cannot be changed. */
+  editStudyQuestion: (id: string, q: StudyQuestionInput) => req<StudyQuestion>('PUT', `/api/study/questions/${id}/content`, q),
+  /** Read a spreadsheet: an uploaded .xlsx or .csv file (base64), or a Google Sheets link. */
+  readSheets: (b: { fileName: string; data: string } | { url: string }) => req<StudyWorkbook>('POST', '/api/study/sheets/read', b),
+  previewSheets: (b: { bookId: string; plans: SheetPlan[] }) => req<StudyImportPreview>('POST', '/api/study/sheets/preview', b),
+  /** `keys`: the preview rows to write. Only new, changed and close-match rows can be written. */
+  saveSheets: (b: { bookId: string; plans: SheetPlan[]; keys: string[] }) => req<StudyImportSaved>('POST', '/api/study/sheets/save', b),
   updateStudy: (id: string, b: { confidence?: StudyConfidence; bookmarked?: boolean; verified?: boolean }) => req<StudyProgress>('PUT', `/api/study/questions/${id}`, b),
   rateStudy: (id: string, result: StudyAttempt['result']) => req<StudyProgress>('POST', `/api/study/questions/${id}/attempt`, { result }),
   deleteStudyQuestion: (id: string) => req('DELETE', `/api/study/questions/${id}`),
   importStudy: (b: { format: 'csv' | 'json'; text: string; dryRun?: boolean; allowSimilar?: boolean }) => req<StudyImportResult>('POST', '/api/study/import', b),
   importData: (d: unknown) => req('POST', '/api/import', d),
 };
+
+export interface StudyQuestionInput {
+  technology: string;
+  topic: string;
+  subtopic?: string;
+  question: string;
+  answer: string;
+  simple?: string;
+  example?: string;
+  /** Mermaid source, a diagram drawn with characters, or an image link. Empty removes it. */
+  diagram?: string;
+  difficulty?: 1 | 2 | 3;
+  type?: StudyQuestion['type'];
+  priority?: string;
+  keywords?: string[];
+  choices?: string[];
+  correct?: number;
+}
 
 export function go(path: string) {
   window.location.hash = path;

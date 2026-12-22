@@ -1,13 +1,13 @@
 // Study Hub: the question bank (built-in files plus the user's imports),
 // what the user knows, imports, and interviews on chosen questions.
-// Studying never calls an AI.
+// Studying never calls an AI; diagrams and AI-written cards are in studyExtras.ts.
 import type { PracticeSource, QuizVerdict, Session, StudyAttempt, StudyConfidence, StudyImportResult, StudyProgress, StudyQuestion } from '../../shared/types.js';
 import { CONFIDENCE_CHOICES, MASTERY_PASSES, MOCK_TECHNOLOGY } from '../../shared/types.js';
 import { skillLabel } from '../content/skills.js';
 import type { Question, SkillRef } from '../content/questions.js';
 import { cleanStudyQuestion, loadStudyFiles } from '../content/studyFiles.js';
 import { store, uid } from '../store.js';
-import { getSettings } from '../settings.js';
+import { getSettings, saveSettings } from '../settings.js';
 import { getQuestion } from './bank.js';
 import { answersFor } from './demo.js';
 import { intervalDays, SR_MAX_BOX } from './progress.js';
@@ -20,7 +20,10 @@ const builtIn = loadStudyFiles();
 for (const p of builtIn.problems) console.warn('[study] left out:', p);
 const BUILT_IN = new Map(builtIn.questions.map((q) => [q.id, q]));
 
-const allStudy = () => [...BUILT_IN.values(), ...store.all<StudyQuestion>('studyquestions')];
+/** The built-in questions are a starter pack the user can hide; hiding keeps the progress on them. */
+const starterPack = () => getSettings().studyStarterPack !== false;
+/** The questions the user sees. */
+export const allStudy = () => [...(starterPack() ? BUILT_IN.values() : []), ...store.all<StudyQuestion>('studyquestions')];
 export const getStudyQuestion = (id: string) => BUILT_IN.get(id) || store.get<StudyQuestion>('studyquestions', id);
 const getProgress = (id: string): StudyProgress => store.get<StudyProgress>('studyprogress', id) || { id, confidence: 'not_started', attempts: [], passes: 0 };
 const save = (p: StudyProgress) => store.put('studyprogress', p.id, p);
@@ -31,8 +34,15 @@ function need(id: string): StudyQuestion {
   return q;
 }
 
-export function studyOverview(): { questions: StudyQuestion[]; progress: Record<string, StudyProgress> } {
-  return { questions: allStudy(), progress: Object.fromEntries(store.all<StudyProgress>('studyprogress').map((p) => [p.id, p])) };
+export function studyOverview(): { questions: StudyQuestion[]; progress: Record<string, StudyProgress>; starterPack: boolean; hiddenBuiltIn: number } {
+  const on = starterPack();
+  return { questions: allStudy(), progress: Object.fromEntries(store.all<StudyProgress>('studyprogress').map((p) => [p.id, p])), starterPack: on, hiddenBuiltIn: on ? 0 : BUILT_IN.size };
+}
+
+export function setStarterPack(show: unknown): { starterPack: boolean } {
+  if (typeof show !== 'boolean') throw new Error('Say whether to show the starter pack');
+  saveSettings({ studyStarterPack: show });
+  return { starterPack: show };
 }
 
 // ── What the user knows ────────────────────────────────────────────────
@@ -77,6 +87,12 @@ function attempt(p: StudyProgress, a: Omit<StudyAttempt, 'ts' | 'counted'>, trus
 }
 
 /** The user answered from memory, revealed the answer and rated themselves. */
+/** The confidence a spreadsheet's status column gives a question that has no progress yet. */
+export function seedConfidence(id: string, c: StudyConfidence) {
+  if (c === 'not_started' || store.get<StudyProgress>('studyprogress', id)) return;
+  save({ ...getProgress(id), confidence: c === 'mastered' ? 'confident' : c, dueAt: c === 'needs_revision' ? Date.now() : due(c === 'learning' ? 0 : 1) });
+}
+
 export function rateStudy(id: string, result: unknown): StudyProgress {
   need(id);
   if (!['right', 'partly', 'wrong'].includes(result as string)) throw new Error('Unknown rating');
@@ -121,10 +137,13 @@ export function pickForInterview(ids: string[], count: number, asked: string[] =
 
 /** A Study Hub question in the form the interview engine asks and grades. */
 export function studySession(q: StudyQuestion, ref: RoleRef, source: PracticeSource): Question {
-  const skills: SkillRef[] = [['study-knowledge', q.keywords.length ? q.keywords : [...terms(q.question)]]];
+  const right = q.choices && q.correct !== undefined ? q.choices[q.correct] : undefined;
+  const skills: SkillRef[] = [['study-knowledge', q.keywords.length ? q.keywords : [...terms(right || q.question)]]];
   if (q.alternatives) skills.push('tradeoffs');
+  // Asked aloud, a multiple-choice question reads its options and asks for the reason too.
+  const prompt = q.choices ? `${q.question}\n\n${q.choices.map((c, i) => `${String.fromCharCode(65 + i)}. ${c}`).join('\n')}\n\nWhich one, and why?` : q.question;
   return {
-    id: `study-${q.id}`, roles: [ref.role], round: 'technical', prompt: q.question, skills, difficulty: q.difficulty, tags: [],
+    id: `study-${q.id}`, roles: [ref.role], round: 'technical', prompt, skills, difficulty: q.difficulty, tags: [],
     nudge: 'Start with a one-sentence answer, then explain how it works.',
     outline: [q.answer, q.followUps.length ? `Good follow-ups: ${q.followUps.map((f) => f.question).join(' ')}` : ''].filter(Boolean).join('\n\n'),
     generated: { at: Date.now(), by: 'study', studyId: q.id, basis: `${q.technology}, ${q.topic}`, urls: q.sources.map((x) => x.url), source, roleTitle: ref.role === 'custom' ? ref.customRole?.title : undefined },
@@ -132,19 +151,19 @@ export function studySession(q: StudyQuestion, ref: RoleRef, source: PracticeSou
 }
 
 // ── Import ─────────────────────────────────────────────────────────────
-const STOP = new Set('a an and are as at be by can do does explain for from give how in into is it its me of on or tell that the their them then there they this to use used uses using was we what whats when where which who why will with would you your difference between describe about'.split(' '));
+export const STOP = new Set('a an and are as at be by can do does explain for from give how in into is it its me of on or tell that the their them then there they this to use used uses using was we what whats when where which who why will with would you your difference between describe about'.split(' '));
 const stem = (w: string) => (w.length > 4 ? w.replace(/(ally|al|ly|ing|ed|es|s)$/, '') : w);
 /** The words that make a question what it is. */
-function terms(s: string): Set<string> {
+export function terms(s: string): Set<string> {
   return new Set((s.toLowerCase().match(/[\p{L}\p{N}+#@]+/gu) || []).filter((w) => !STOP.has(w)).map(stem));
 }
-const key = (s: string) => (s.toLowerCase().match(/[\p{L}\p{N}+#@=!<>]+/gu) || []).join(' ');
-function similarity(a: Set<string>, b: Set<string>): number {
+export const key = (s: string) => (s.toLowerCase().match(/[\p{L}\p{N}+#@=!<>]+/gu) || []).join(' ');
+export function similarity(a: Set<string>, b: Set<string>): number {
   const both = [...a].filter((x) => b.has(x)).length;
   return both / (a.size + b.size - both || 1);
 }
 
-export function parseCsv(src: string): string[][] {
+export function parseCsv(src: string, sep = ','): string[][] {
   const rows: string[][] = [[]];
   let cell = '';
   let quoted = false;
@@ -156,7 +175,7 @@ export function parseCsv(src: string): string[][] {
       else if (s[i + 1] === '"') cell += s[++i];
       else quoted = false;
     } else if (c === '"' && !cell) quoted = true;
-    else if (c === ',' || c === '\n') {
+    else if (c === sep || c === '\n') {
       rows[rows.length - 1].push(cell);
       cell = '';
       if (c === '\n') rows.push([]);
@@ -214,6 +233,42 @@ export function importStudy(b: { format?: unknown; text?: unknown; dryRun?: unkn
   out.added = add.length;
   if (!b.dryRun && add.length) store.putMany('studyquestions', add);
   return out;
+}
+
+// ── Questions the user writes or changes ───────────────────────────────
+const EDITABLE = ['technology', 'topic', 'subtopic', 'question', 'answer', 'simple', 'example', 'diagram', 'difficulty', 'type', 'priority', 'keywords', 'choices', 'correct'] as const;
+function input(b: unknown): Record<string, unknown> {
+  const src = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of EDITABLE) if (src[k] !== undefined) out[k] = src[k];
+  return out;
+}
+function cleaned(raw: Record<string, unknown>, answerOptional = false) {
+  const { question, errors } = cleanStudyQuestion(raw, { answerOptional });
+  if (errors.length) throw new Error(errors.join('. '));
+  return question;
+}
+
+export function createStudyQuestion(b: unknown): StudyQuestion {
+  const q = cleaned(input(b));
+  const same = allStudy().find((x) => key(x.question) === key(q.question));
+  if (same) throw new Error(`This question is already in the Study Hub: “${same.question}”`);
+  const out: StudyQuestion = { ...q, id: uid('sq'), verification: 'unchecked', origin: 'manual', updatedAt: Date.now() };
+  return store.put('studyquestions', out.id, out);
+}
+
+/** Change a question that is not built in. The fields the form does not show are kept; an imported one is then left alone by later imports. */
+export function editStudyQuestion(id: string, b: unknown): StudyQuestion {
+  const old = need(id);
+  if (old.origin === 'built-in') throw new Error('Built-in questions cannot be changed. Write your own version with “New question”.');
+  const patch = input(b);
+  const choice = patch.type === 'choice' || (patch.type === undefined && Array.isArray(patch.choices) && patch.choices.length > 0);
+  const { choices: _c, correct: _r, ...rest } = old;
+  const q = cleaned({ ...rest, ...(choice ? {} : { type: patch.type && patch.type !== 'choice' ? patch.type : old.type === 'choice' ? 'concept' : old.type }), ...patch, ...(choice ? { type: 'choice' } : { choices: undefined, correct: undefined }) }, !old.answer);
+  const same = allStudy().find((x) => x.id !== id && key(x.question) === key(q.question));
+  if (same) throw new Error(`Another question already says this: “${same.question}”`);
+  const out: StudyQuestion = { ...q, id, verification: old.verification, origin: old.origin, from: old.from, fromSession: old.fromSession, edited: old.origin === 'import' ? true : old.edited, updatedAt: Date.now() };
+  return store.put('studyquestions', id, out);
 }
 
 export function deleteStudyQuestion(id: string) {
