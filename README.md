@@ -65,7 +65,7 @@ Mockio works without AI, but then it's reading from a script. For real follow-up
 | 🎚️ **Two modes** | Mock (no mercy until the end) or coaching (hints when you're stuck) |
 | 🧑‍💻 **Five roles, plus yours** | Fresher, Java backend, SDE II, AI engineer, forward deployed engineer, or type in any job |
 | 📄 **Resume** | Interviews about your own work, and story drafts for "Tell me about a time…" |
-| 📖 **Study Hub** | 149 questions on Java, Spring, SQL, microservices and Kafka, with full interview answers, details, follow-ups and sources. Test yourself, track what you know, import your own, and be interviewed on them |
+| 📖 **Study Hub** | Your own prep sheets from Excel, CSV or Google Sheets: Mockio works out each tab's layout, keeps your progress when you import again, and handles multiple-choice quizzes. Plus a starter pack of 149 questions on Java, Spring, SQL, microservices and Kafka. Test yourself, track what you know, and be interviewed on them. A picture of every answer, and Anki-style flip cards you can export to Anki |
 | 📚 **Notes from PDFs** | Scans too. Search, chat, quiz, mock interview, and PDF or Excel download |
 | 🔎 **Fresh questions** | Written from a web search, a company name or a job description |
 | 💻 **Coding** | Java, Python and JavaScript, run against real tests |
@@ -76,6 +76,8 @@ Mockio works without AI, but then it's reading from a script. For real follow-up
 
 Plans, not promises. No dates, because we've all been in that standup.
 
+- [ ] 🎯 **Study material written for you:** answers for your sheet's questions, shaped by your target role and your resume
+- [ ] 🗂️ **Notes and Study Hub in one place**, with PDFs as just another source
 - [ ] 🖍️ **A whiteboard** for system design rounds
 - [ ] 🌍 **More languages** for speaking and for scanned PDFs (English only today)
 - [ ] ⌨️ **More coding languages**, such as C++, Go and TypeScript

@@ -101,18 +101,57 @@ Coding rounds offer Java (needs a JDK), Python (needs `python3`) and JavaScript 
 
 ## Study Hub
 
-**Study Hub** holds interview questions on Core Java, Spring and Spring Boot, databases and SQL, and microservices with Kafka, aimed at engineers with about five to seven years of experience. It needs no AI and no internet.
+**Study Hub** holds your own study material, from spreadsheets you import and questions you write, next to a starter pack of interview questions on Core Java, Spring and Spring Boot, databases and SQL, and microservices with Kafka. The starter pack is aimed at engineers with about five to seven years of experience. Turn it off with **Starter pack** at the top; your progress on it is kept. Material is grouped by subject, topic and subtopic. Studying needs no AI and no internet; only pictures and AI-written flip cards do.
 
 - **Quick** shows the idea in plain words and the full interview answer, with details and follow-ups you can open. **In depth** opens everything. **Test myself** hides the answer until you have tried, and then asks how you did.
 - Reading a question does not count as progress. Rate yourself after **Test myself**, or set your confidence under the answer. **Mastered** is earned by passing three reviews, each on or after its due date.
 - **Mock interview** asks questions from your current list, starting with those that need revision. With an AI provider, the result also updates your review dates.
+- **Multiple-choice** questions show their options first. Pick one, by clicking or with `1` to `4`, and Mockio marks it and records the result.
+- **New question** adds one of your own, as a normal or multiple-choice question. **Edit** changes any question that is not built in.
 - Keys: `/` search, `j` and `k` next and previous, `b` bookmark, space to show the answer, and `1` `2` `3` to rate it.
+
+### Pictures
+
+With an AI provider connected, **Draw a picture** under the plain-words part of an answer draws a **picture** of the thing itself, not a chart of steps: a hash map as its array of buckets with entries chained inside, the JVM as stack and heap with objects in them, two threads as lanes over time, or two lists side by side for “ArrayList vs LinkedList”. Colour means something: indigo for the key idea, coral for a problem or cost, green for the good path. Three numbered markers show where to look, in order, and the numbered notes under the picture explain them.
+
+Nothing is drawn until you ask. A picture takes about half a minute, and is kept, so it is drawn only once. **Draw pictures** at the top draws every picture in your current list (after search and filters) in the background, two at a time, while you do something else; the count shows how many are left, and **Stop** cancels the rest. Pick a subject first to draw only your own questions. Click it to see it full screen. **Draw another** asks for a new one. Pictures are drawn by AI from the answer, so check them against it.
+
+If your own material has a diagram, Mockio shows that instead and draws nothing: a **Diagram** column in a spreadsheet, or the **Diagram** box when you write or edit a question. It can be [Mermaid](https://mermaid.js.org) text, a picture drawn with characters, or a link to an image.
+
+### Flip cards
+
+**Flip cards** turns the questions in your current list (after search and filters) into Anki-style cards. You see the front, say the answer, flip it with a click or space, and rate how well you remembered: **Again** (`1`, back in ten minutes), **Hard** (`2`), **Good** (`3`) or **Easy** (`4`). Each card has its own schedule of 1, 3, 7, 14, 30 and 60 days, shortened before your interview date. A round shows the cards that are due, then a few new ones; choose how many new cards per round.
+
+At first, each question gives a card for itself and one for each follow-up, with the whole answer on the back. **Write small cards with AI** splits each answer into 3 to 6 cards, one idea each, from what the answer says. Questions without an answer get no cards. On the back of a card, **Show the picture** (`d`) shows the question's picture.
+
+**Export to Anki** saves the cards of the current list as a text file. In Anki, choose **File › Import** and pick it: the front, the back and tags for the subject and topic are filled in.
 
 The answers were written by AI. Their main facts were checked against the linked sources, but no human expert has reviewed them. After you have checked one, press **I checked this answer**.
 
-### Importing questions
+### Importing a spreadsheet
 
-**Import** accepts CSV or JSON, and shows what it found before anything is saved. Every question needs `technology`, `topic`, `question` and `answer`. A new technology or topic appears by itself. These are optional:
+**Import** reads an Excel file (.xlsx), a CSV file, or a Google Sheets link. Spreadsheets are laid out in many ways, so Mockio looks at each tab on its own:
+
+1. **Tabs.** You see every tab with what Mockio thinks it holds: questions and answers, revision cards (a term or comparison with notes, such as “ArrayList vs LinkedList”), multiple choice, or nothing to import. Untick the tabs you don't want.
+2. **Columns.** Mockio finds the row of column names, even below a title, and matches each column by its name and by what its cells hold: question, answer, simple explanation, topic, priority, status, links, answer options, diagram and more. Open **Columns** to change any match, and set the subject and the default topic.
+3. **Preview.** Every row is listed as new, changed since the last import, already imported, edited by you in Mockio, already in the Study Hub, close to a question you have, or with problems. Tick the rows to import.
+
+Some things Mockio handles by itself:
+
+- **Topics:** a topic merged over several rows, or a short heading row above a group of questions, sets the topic of those rows.
+- **Quiz answers:** in a quiz tab, the right answer and explanation are read even when they exist only inside formulas, like `IF(F4="A","Correct","Try again")`.
+- **Status:** a status column (“Learning”, “Completed”, “Needs Revision”) sets your confidence on questions that are new to Mockio. You can change what each value means. After the first import, your progress in Mockio counts and the sheet no longer changes it.
+- **Unanswered rows:** questions without an answer yet are imported too, so you can practise them and write the answer later.
+
+**Importing the same sheet again** updates the questions that changed in it, also when a question was reworded in its row, and keeps their progress. Questions you edited in Mockio are left alone. Nothing is deleted when a row disappears from the sheet.
+
+**Google Sheets** must be shared as “Anyone with the link can view”: click **Share** in Google Sheets and change **General access**. Mockio downloads the sheet as an Excel file, which keeps the formulas and dropdowns a CSV download loses. Only the link you paste is fetched, from Google. For a private sheet, use **File › Download › Microsoft Excel** and choose that file.
+
+A question that matches one in the starter pack can still be ticked, to add your own version beside it.
+
+### Importing a JSON or CSV file in Mockio's own format
+
+**Import** also accepts a JSON file. Every question needs `technology`, `topic`, `question` and `answer`. A CSV file with these column names is read like any other spreadsheet. These are optional:
 
 | Column | Value |
 |---|---|
@@ -121,7 +160,9 @@ The answers were written by AI. Their main facts were checked against the linked
 | `followUps` | `question :: answer`, separated by `\|` or line breaks. In JSON, a list of `{"question", "answer"}` |
 | `difficulty` | `easy`, `medium` or `hard` |
 | `levels` | `junior`, `mid`, `senior`, separated by commas |
-| `type` | `concept`, `comparison` or `scenario` |
+| `type` | `concept`, `comparison`, `scenario` or `choice` |
+| `choices`, `correct` | For `choice`: the options, and the number of the right one counted from 0 |
+| `priority` | Your own label, such as `P0` or `High` |
 | `keywords` | Words that a good answer contains, separated by commas |
 | `sources` | Web addresses, or `[title](address)`, separated by `\|` |
 
@@ -214,6 +255,8 @@ See [docs/ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit together, wit
 - `server/content/`: question bank, skills and rubric, coding problems with Java test harnesses, customer briefs, starter stories
 - `server/engine/`: question selection, demo interviewer, Claude CLI provider, session lifecycle, progress and Practice next
 - `server/content/study/`, `server/engine/study.ts`: Study Hub questions, progress and imports
+- `server/engine/studyExtras.ts`, `shared/studyCards.ts`: diagrams and flip cards
+- `server/engine/sheets.ts`, `server/xlsx.ts`: spreadsheet import: reading Excel files, recognising each tab, preview and re-import
 - `server/content/profiles.ts`: interview styles
 - `server/engine/generate.ts`: web-searched / JD-tailored question generation, coding-problem validation, loop-from-JD
 - `server/engine/trends.ts`: per-session scores, delivery metrics and skill hit rates over time

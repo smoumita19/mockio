@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 670" width="880" height="670" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#4a4866"/>
+    </marker>
+  </defs>
+  <rect width="880" height="670" rx="16" fill="#fbfaff"/>
+
+  <!-- Browser -->
+  <rect x="12" y="12" width="856" height="118" rx="12" fill="#ece9ff" stroke="#5b4bdb" stroke-width="1.5"/>
+  <text x="28" y="36" font-size="13" font-weight="700" fill="#5b4bdb" letter-spacing="0.06em">BROWSER</text>
+  <g font-size="15" font-weight="650" fill="#1b1a2e" text-anchor="middle">
+    <rect x="24" y="50" width="152" height="62" rx="9" fill="#fff" stroke="#5b4bdb"/>
+    <text x="100" y="76">Web Speech API</text>
+    <text x="100" y="96" font-size="12" font-weight="400" fill="#6a6882">speech to text, read aloud</text>
+    <rect x="216" y="50" width="448" height="62" rx="9" fill="#fff" stroke="#5b4bdb" stroke-width="2"/>
+    <text x="440" y="76">React UI</text>
+    <text x="440" y="96" font-size="12" font-weight="400" fill="#6a6882" font-family="ui-monospace, Menlo, monospace">web/pages/*</text>
+    <rect x="704" y="50" width="152" height="62" rx="9" fill="#fff" stroke="#5b4bdb"/>
+    <text x="780" y="76">Recorder</text>
+    <text x="780" y="96" font-size="12" font-weight="400" fill="#6a6882">WAV and voice metrics</text>
+  </g>
+  <line x1="176" y1="81" x2="214" y2="81" stroke="#4a4866" stroke-width="1.6" marker-end="url(#a)"/>
+  <line x1="704" y1="81" x2="666" y2="81" stroke="#4a4866" stroke-width="1.6" marker-end="url(#a)"/>
+
+
+  <!-- Server -->
+  <rect x="12" y="150" width="856" height="248" rx="12" fill="#e5ebfb" stroke="#3651a8" stroke-width="1.5"/>
+  <text x="28" y="174" font-size="13" font-weight="700" fill="#3651a8" letter-spacing="0.06em">SERVER</text>
+  <text x="96" y="174" font-size="12" fill="#3651a8" font-family="ui-monospace, Menlo, monospace">server/index.ts · 127.0.0.1:5174</text>
+  <g font-size="15" font-weight="650" fill="#1b1a2e" text-anchor="middle">
+    <rect x="24" y="184" width="832" height="40" rx="9" fill="#fff" stroke="#3651a8" stroke-width="2"/>
+    <text x="440" y="209">JSON API</text>
+    <rect x="24" y="250" width="152" height="56" rx="9" fill="#fff" stroke="#3651a8"/>
+    <text x="100" y="274">Code runner</text>
+    <text x="100" y="293" font-size="12" font-weight="400" fill="#6a6882" font-family="ui-monospace, Menlo, monospace">codeRunner.ts</text>
+    <rect x="194" y="250" width="662" height="56" rx="9" fill="#fff" stroke="#3651a8" stroke-width="2"/>
+    <text x="525" y="274">Engine: interviews, grading, notes, Study Hub</text>
+    <text x="525" y="293" font-size="12" font-weight="400" fill="#6a6882" font-family="ui-monospace, Menlo, monospace">server/engine/*</text>
+    <rect x="364" y="330" width="152" height="54" rx="9" fill="#fff" stroke="#3651a8"/>
+    <text x="440" y="353">Whisper wrapper</text>
+    <text x="440" y="372" font-size="12" font-weight="400" fill="#6a6882" font-family="ui-monospace, Menlo, monospace">whisper.ts</text>
+    <rect x="534" y="330" width="152" height="54" rx="9" fill="#fff" stroke="#3651a8"/>
+    <text x="610" y="353">JSON store</text>
+    <text x="610" y="372" font-size="12" font-weight="400" fill="#6a6882" font-family="ui-monospace, Menlo, monospace">store.ts</text>
+    <rect x="704" y="330" width="152" height="54" rx="9" fill="#fff" stroke="#3651a8"/>
+    <text x="780" y="353">Seeded content</text>
+    <text x="780" y="372" font-size="12" font-weight="400" fill="#6a6882" font-family="ui-monospace, Menlo, monospace">server/content/*</text>
+  </g>
+  <g stroke="#4a4866" stroke-width="1.6" marker-end="url(#a)">
+    <line x1="100" y1="224" x2="100" y2="248"/>
+    <line x1="525" y1="224" x2="525" y2="248"/>
+    <line x1="440" y1="306" x2="440" y2="328"/>
+    <line x1="610" y1="306" x2="610" y2="328"/>
+    <line x1="780" y1="306" x2="780" y2="328"/>
+  </g>
+
+  <line x1="440" y1="115" x2="440" y2="182" stroke="#4a4866" stroke-width="1.8" marker-start="url(#a)" marker-end="url(#a)"/>
+
+  <!-- Machine -->
+  <rect x="12" y="420" width="856" height="124" rx="12" fill="#e3f4ea" stroke="#1f7a4d" stroke-width="1.5"/>
+  <text x="28" y="444" font-size="13" font-weight="700" fill="#1f7a4d" letter-spacing="0.06em">YOUR MACHINE</text>
+  <g font-size="15" font-weight="650" fill="#1b1a2e" text-anchor="middle">
+    <rect x="24" y="458" width="152" height="70" rx="9" fill="#fff" stroke="#1f7a4d"/>
+    <text x="100" y="486">Toolchains</text>
+    <text x="100" y="507" font-size="11" font-weight="400" fill="#6a6882" font-family="ui-monospace, Menlo, monospace">java, python3, node</text>
+    <rect x="194" y="458" width="152" height="70" rx="9" fill="#fff" stroke="#5b4bdb" stroke-width="2"/>
+    <text x="270" y="482">AI provider</text>
+    <text x="270" y="501" font-size="12" font-weight="400" fill="#6a6882">Claude Code CLI</text>
+    <text x="270" y="517" font-size="12" font-weight="400" fill="#6a6882">(default)</text>
+    <rect x="364" y="458" width="152" height="70" rx="9" fill="#fff" stroke="#1f7a4d"/>
+    <text x="440" y="486">whisper.cpp</text>
+    <text x="440" y="507" font-size="12" font-weight="400" fill="#6a6882" font-family="ui-monospace, Menlo, monospace">tools/whisper.cpp</text>
+    <rect x="534" y="458" width="152" height="70" rx="9" fill="#fff8e6" stroke="#8f5d00" stroke-width="2"/>
+    <text x="610" y="482">All your data</text>
+    <text x="610" y="501" font-size="12" font-weight="400" fill="#6a6882" font-family="ui-monospace, Menlo, monospace">data/db.json</text>
+    <text x="610" y="517" font-size="12" font-weight="400" fill="#6a6882" font-family="ui-monospace, Menlo, monospace">data/audio/*.wav</text>
+  </g>
+  <text x="780" y="486" font-size="12" fill="#1f7a4d" text-anchor="middle">No login: the server</text>
+  <text x="780" y="503" font-size="12" fill="#1f7a4d" text-anchor="middle">listens only on</text>
+  <text x="780" y="520" font-size="12" fill="#1f7a4d" text-anchor="middle">this computer</text>
+  <g stroke="#4a4866" stroke-width="1.6" marker-end="url(#a)">
+    <line x1="100" y1="306" x2="100" y2="456"/>
+    <line x1="270" y1="306" x2="270" y2="456"/>
+    <line x1="440" y1="384" x2="440" y2="456"/>
+    <line x1="610" y1="384" x2="610" y2="456"/>
+  </g>
+
+  <!-- Internet -->
+  <rect x="12" y="566" width="856" height="92" rx="12" fill="#fdf0d6" stroke="#8f5d00" stroke-width="1.5" stroke-dasharray="7 5"/>
+  <text x="28" y="590" font-size="13" font-weight="700" fill="#8f5d00" letter-spacing="0.06em">INTERNET · ONLY IF YOU TURN IT ON</text>
+  <g font-size="14" fill="#1b1a2e">
+    <text x="28" y="618"><tspan font-weight="650">Web search</tspan> for fresh interview questions</text>
+    <text x="28" y="640"><tspan font-weight="650">An API provider</tspan> in place of the CLI: Anthropic, Gemini or any OpenAI-compatible service</text>
+  </g>
+  <line x1="270" y1="528" x2="270" y2="564" stroke="#8f5d00" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a)"/>
+
+  <!-- Numbered callouts -->
+  <g font-size="13" font-weight="700" fill="#fff" text-anchor="middle">
+    <circle cx="852" cy="188" r="13" fill="#ef6f5a"/><text x="852" y="193">1</text>
+    <circle cx="852" cy="254" r="13" fill="#ef6f5a"/><text x="852" y="259">2</text>
+    <circle cx="342" cy="462" r="13" fill="#ef6f5a"/><text x="342" y="467">3</text>
+    <circle cx="682" cy="462" r="13" fill="#ef6f5a"/><text x="682" y="467">4</text>
+  </g>
+</svg>
