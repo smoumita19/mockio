@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { useApp } from '../main';
+import { useApp } from '../appState';
 import CodeText from './CodeText';
 import Segmented from './Segmented';
 import type { NoteDoc, Quiz, QuizOverview, QuizQuestion, QuizVerdict } from '../../shared/types';

@@ -5,7 +5,7 @@ import type { Language, Role, RoundType } from '../../shared/types';
 import { LANGUAGE_LABELS, ROLE_LABELS, ROLE_ROUNDS, ROLES, ROUND_LABELS, roleLabel } from '../../shared/types';
 
 const GEN_ROUNDS: RoundType[] = ['technical', 'system_design', 'coding', 'behavioral', 'project', 'recruiter'];
-import { useApp } from '../main';
+import { useApp } from '../appState';
 import { recognitionSupported, synthesisSupported } from '../speech';
 import { recordingSupported } from '../recorder';
 

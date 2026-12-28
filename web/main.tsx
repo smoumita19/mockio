@@ -1,7 +1,8 @@
-import React, { useEffect, useState, createContext, useContext, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { api } from './api';
+import { AppCtx } from './appState';
 import type { AiStatus, Settings, WhisperStatus } from '../shared/types';
 import { PROVIDER_SHORT } from '../shared/types';
 import Home from './pages/Home';
@@ -12,15 +13,6 @@ import Notes from './pages/Notes';
 import Study from './pages/Study';
 import ProfilePage from './pages/Profile';
 import SettingsPage from './pages/Settings';
-
-interface AppState {
-  ai: AiStatus | null;
-  whisper: WhisperStatus | null;
-  settings: Settings | null;
-  refresh: () => Promise<void>;
-}
-export const AppCtx = createContext<AppState>({ ai: null, whisper: null, settings: null, refresh: async () => {} });
-export const useApp = () => useContext(AppCtx);
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash.slice(1) || '/');

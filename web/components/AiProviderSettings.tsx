@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type Preset } from '../api';
-import { useApp } from '../main';
+import { useApp } from '../appState';
 import type { KeyedProvider, ProviderId } from '../../shared/types';
 import { PROVIDER_LABELS } from '../../shared/types';
 

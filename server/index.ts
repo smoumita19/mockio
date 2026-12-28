@@ -1,13 +1,13 @@
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
-import { ROLES } from '../shared/types.js';
+import { activeMs, ROLES } from '../shared/types.js';
 import type { Language, Loop, ProgressItem, Role, RoundType, Session, Settings, Story } from '../shared/types.js';
 import { cleanSource } from './engine/sources.js';
 import { draftStories } from './engine/stories.js';
 import { store, uid } from './store.js';
 import {
-  aiStatus, endSession, getSettings, nextQuestion, requestHint, startSession, submitAnswer, updateArtifacts,
+  aiStatus, endSession, getSettings, nextQuestion, pauseSession, requestHint, resumeSession, startSession, submitAnswer, updateArtifacts,
   saveAudio, audioPath, transcribeAudio, regradeSession,
 } from './engine/interview.js';
 import { whisperStatus } from './whisper.js';
@@ -118,7 +118,7 @@ app.get('/api/sessions', wrap(() =>
       endedAt: s.endedAt, isRetest: s.isRetest, loopId: s.loopId, signal: s.feedback?.signal, targetSkill: s.targetSkill,
       scores: s.feedback ? [s.feedback.technical.score, s.feedback.reasoning.score, s.feedback.clarity.score] : null,
       hints: s.hints.length, improvements: s.feedback?.improvements.map((i) => i.skill) || [],
-      durationMin: s.durationMin, stale: s.status === 'active' && Date.now() - s.startedAt > Math.max(60, s.durationMin * 2) * 60000,
+      durationMin: s.durationMin, stale: s.status === 'active' && activeMs(s, Date.now()) > Math.max(60, s.durationMin * 2) * 60000,
       source: s.source, firstQuestion: getQuestion(s.plan[0])?.prompt.slice(0, 110),
     })),
 ));
@@ -138,6 +138,8 @@ app.get('/api/sessions/:id', wrap((req) => {
 app.post('/api/sessions/:id/answer', wrap(async (req) => decorate(await submitAnswer(req.params.id as string, req.body))));
 app.post('/api/sessions/:id/next', wrap(async (req) => decorate(await nextQuestion(req.params.id as string))));
 app.post('/api/sessions/:id/hint', wrap(async (req) => decorate(await requestHint(req.params.id as string))));
+app.post('/api/sessions/:id/pause', wrap((req) => decorate(pauseSession(req.params.id as string, req.body?.draft))));
+app.post('/api/sessions/:id/resume', wrap((req) => decorate(resumeSession(req.params.id as string))));
 app.post('/api/sessions/:id/artifacts', wrap((req) => ({ ok: true, artifacts: updateArtifacts(req.params.id as string, req.body).artifacts })));
 app.post('/api/sessions/:id/end', wrap(async (req) => decorate(await endSession(req.params.id as string))));
 /** Retry one question from a completed session right away, mock rules, same style. */

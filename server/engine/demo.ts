@@ -1,6 +1,7 @@
 // Demo interviewer: rule-based follow-ups, hints and keyword-rubric grading.
 // Used when Claude is unavailable or demo mode is forced, and as a fallback
 // when an AI call fails.
+import { activeMs } from '../../shared/types.js';
 import type { Feedback, Improvement, PointResult, QuestionResult, Session, Story, Turn } from '../../shared/types.js';
 import { getQuestion, rubricFor, analyzeJd, type RubricPoint } from './bank.js';
 import { getProblem } from '../content/coding.js';
@@ -173,7 +174,7 @@ export function pacingNotes(session: Session): string[] {
       notes.push(`One answer ran about ${mins.toFixed(1)} min (${words} words). Aim for under 2–2.5 min and let the interviewer pull detail.`);
     else if (words < 25 && t.questionId && !isClarifyingQuestion(bestText(t))) notes.push(`A ${words}-word answer was too thin to assess — add your reasoning and one concrete example.`);
   });
-  const elapsed = ((session.endedAt || Date.now()) - session.startedAt) / 60000;
+  const elapsed = activeMs(session, session.endedAt || Date.now()) / 60000;
   if (elapsed > session.durationMin * 1.15) notes.push(`The round took ${Math.round(elapsed)} min against a ${session.durationMin}-min budget.`);
   return [...new Set(notes)].slice(0, 3);
 }

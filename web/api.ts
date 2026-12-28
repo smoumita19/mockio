@@ -140,6 +140,8 @@ export const api = {
     req<SessionView>('POST', `/api/sessions/${id}/answer`, b),
   next: (id: string) => req<SessionView>('POST', `/api/sessions/${id}/next`),
   hint: (id: string) => req<SessionView>('POST', `/api/sessions/${id}/hint`),
+  pauseSession: (id: string, draft: string) => req<SessionView>('POST', `/api/sessions/${id}/pause`, { draft }),
+  resumeSession: (id: string) => req<SessionView>('POST', `/api/sessions/${id}/resume`),
   artifacts: (id: string, a: Partial<Session['artifacts']>) => req<{ ok: boolean }>('POST', `/api/sessions/${id}/artifacts`, a),
   end: (id: string) => req<SessionView>('POST', `/api/sessions/${id}/end`),
   retry: (id: string, questionId: string) => req<SessionView>('POST', `/api/sessions/${id}/retry`, { questionId }),

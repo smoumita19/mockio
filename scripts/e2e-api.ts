@@ -10,6 +10,7 @@ import zlib from 'node:zlib';
 import { createCanvas, PDFDocument } from '@napi-rs/canvas';
 import { readPdf } from '../server/pdf.js';
 import { loadStudyFiles, parseStudyFile } from '../server/content/studyFiles.js';
+import { activeMs } from '../shared/types.js';
 import { filterStudy, NO_FILTER } from '../shared/studySearch.js';
 import { FAKE_GOOGLE_PORT, sheetChecks } from './e2e-sheets.js';
 
@@ -934,6 +935,23 @@ async function main() {
   const kinds = c.session.hints.map((h: any) => h.kind).join(',');
   ok(kinds === 'nudge,pattern,strategy,explanation', `hint ladder recorded: ${kinds}`);
   ok(c.session.hints.some((h: any) => h.namedPattern) && c.session.hints.some((h: any) => h.gaveStrategy), 'records that the coach named the pattern and supplied the strategy');
+  const refused = (sid: string, action: string, body?: unknown) => call('POST', `/api/sessions/${sid}/${action}`, body).then(() => false, () => true);
+  c = await call('POST', `/api/sessions/${cid}/pause`, { draft: 'half an answer' });
+  const pausedAt = c.session.pausedAt;
+  ok(!!pausedAt && await refused(cid, 'answer', { text: 'x' }) && await refused(cid, 'hint') && await refused(cid, 'next'), 'a paused session takes no answers, hints or next question');
+  await new Promise((r) => setTimeout(r, 300));
+  c = await call('POST', `/api/sessions/${cid}/pause`, { draft: 'half an answer, more' });
+  ok(c.session.pausedAt === pausedAt, 'pausing again keeps the original pause time');
+  c = await call('GET', `/api/sessions/${cid}`);
+  ok(c.session.pausedDraft === 'half an answer, more' && activeMs(c.session, Date.now()) === pausedAt - c.session.startedAt, 'reload keeps the unsent answer and a frozen clock');
+  c = await call('POST', `/api/sessions/${cid}/resume`);
+  const pausedMs = c.session.pausedMs;
+  ok(!c.session.pausedAt && pausedMs >= 300, 'resume leaves the break out of the time');
+  c = await call('POST', `/api/sessions/${cid}/resume`);
+  ok(c.session.pausedMs === pausedMs, 'resuming twice adds nothing');
+  const strict = await call('POST', '/api/sessions', { role: 'sde2', round: 'technical', format: 'drill', mode: 'mock' });
+  ok(await refused(strict.session.id, 'pause'), 'mock mode cannot be paused');
+  await call('DELETE', `/api/sessions/${strict.session.id}`);
   const cEnd = await completeRound(cid, () => 'Done.');
   ok(/named the DSA pattern/.test(cEnd.session.feedback.helpSummary), `review shows help: "${cEnd.session.feedback.helpSummary}"`);
 

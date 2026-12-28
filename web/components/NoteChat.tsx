@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { useApp } from '../main';
+import { useApp } from '../appState';
 import type { NoteChatMessage, NoteDoc, NoteSource } from '../../shared/types';
 import Markdown from './Markdown';
 

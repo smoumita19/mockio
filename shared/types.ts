@@ -315,8 +315,19 @@ export interface Session {
   demo: boolean;
   startedAt: number;
   endedAt?: number;
+  /** Set while a coaching session is paused. */
+  pausedAt?: number;
+  /** Total length of earlier, finished pauses. */
+  pausedMs?: number;
+  /** The unsent answer, kept while paused so a reload does not lose it. */
+  pausedDraft?: string;
   durationMin: number;
   feedback?: Feedback;
+}
+
+/** Time spent in the session, without pauses. */
+export function activeMs(s: Pick<Session, 'startedAt' | 'pausedAt' | 'pausedMs'>, until: number): number {
+  return Math.max(0, (s.pausedAt ?? until) - s.startedAt - (s.pausedMs || 0));
 }
 
 export interface LoopRound {

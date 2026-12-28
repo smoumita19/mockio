@@ -336,6 +336,7 @@ export async function submitAnswer(
 ): Promise<Session> {
   const s = store.get<Session>('sessions', id);
   if (!s || s.status !== 'active') throw new Error('Session not active');
+  if (s.pausedAt) throw new Error('Session is paused. Resume it first.');
   const text = (body.text || '').trim();
   if (!text) throw new Error('Empty answer');
   const q = currentQuestion(s);
@@ -449,6 +450,7 @@ function recordStoryUse(story: Story | undefined, s: Session, q: Question) {
 export async function nextQuestion(id: string): Promise<Session> {
   const s = store.get<Session>('sessions', id);
   if (!s || s.status !== 'active') throw new Error('Session not active');
+  if (s.pausedAt) throw new Error('Session is paused. Resume it first.');
   if (s.phase === 'question') await advance(s);
   return save(s);
 }
@@ -456,6 +458,7 @@ export async function nextQuestion(id: string): Promise<Session> {
 export async function requestHint(id: string): Promise<Session> {
   const s = store.get<Session>('sessions', id);
   if (!s || s.status !== 'active') throw new Error('Session not active');
+  if (s.pausedAt) throw new Error('Session is paused. Resume it first.');
   if (s.mode !== 'coaching') throw new Error('Hints are only available in Coaching mode');
   const q = currentQuestion(s);
   if (!q) throw new Error('No active question');
@@ -734,6 +737,25 @@ function finishLoop(s: Session): Session {
       store.put('loops', loop.id, loop);
     }
   }
+  return save(s);
+}
+
+/** Stop the clock (coaching only). Calling it again while paused only updates the saved draft. */
+export function pauseSession(id: string, draft?: string): Session {
+  const s = store.get<Session>('sessions', id);
+  if (!s || s.status !== 'active') throw new Error('Session not active');
+  if (s.mode !== 'coaching') throw new Error('Pause is only available in Coaching mode');
+  s.pausedAt ??= Date.now();
+  if (typeof draft === 'string') s.pausedDraft = draft;
+  return save(s);
+}
+
+export function resumeSession(id: string): Session {
+  const s = store.get<Session>('sessions', id);
+  if (!s || s.status !== 'active') throw new Error('Session not active');
+  if (s.pausedAt) s.pausedMs = (s.pausedMs || 0) + Date.now() - s.pausedAt;
+  delete s.pausedAt;
+  delete s.pausedDraft;
   return save(s);
 }
 

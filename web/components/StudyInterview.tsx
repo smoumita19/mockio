@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, go } from '../api';
-import { useApp } from '../main';
+import { useApp } from '../appState';
 import type { Mode } from '../../shared/types';
 import Segmented from './Segmented';
 

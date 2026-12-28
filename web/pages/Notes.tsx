@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, go, type NoteFolderSummary } from '../api';
 import NoteChatPanel from '../components/NoteChat';
 import QuizPanel from '../components/Quiz';
-import { useApp } from '../main';
+import { useApp } from '../appState';
 import type { NoteDoc, NoteFolder, NoteTerm } from '../../shared/types';
 
 const MAX_MB = 100;

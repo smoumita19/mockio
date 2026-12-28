@@ -116,7 +116,7 @@ stateDiagram-v2
 ### Modes
 
 - **Mock:** after each answer, Claude decides whether to ask one follow-up or move on. Priorities: an unsupported claim, then an unexplained trade-off, then an uncovered rubric point. Feedback comes only at the end.
-- **Coaching:** after each answer the coach writes a short note. A hint ladder goes nudge → pattern or focus area → strategy or structure → full explanation. The explanation is held back until the candidate has retried. All help is recorded and shown in the feedback.
+- **Coaching:** after each answer the coach writes a short note. A hint ladder goes nudge → pattern or focus area → strategy or structure → full explanation. The explanation is held back until the candidate has retried. All help is recorded and shown in the feedback. **Pause** stops the clock and is saved with the session (`pausedAt`, `pausedMs`), so it survives a reload; answers and hints wait until Resume, and paused time is left out of the feedback. Mock rounds cannot be paused.
 
 ### Grading
 

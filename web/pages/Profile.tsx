@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, go, type ResumeText } from '../api';
-import { useApp } from '../main';
+import { useApp } from '../appState';
 import Stories from './Stories';
 import type { Resume, ResumeEntry } from '../../shared/types';
 

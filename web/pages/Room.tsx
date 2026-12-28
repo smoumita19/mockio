@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, go, type SessionView } from '../api';
-import { useApp } from '../main';
+import { useApp } from '../appState';
 import { useRecognition, speak, stopSpeaking, synthesisSupported } from '../speech';
 import { AnswerRecorder, recordingSupported } from '../recorder';
 import CodeText from '../components/CodeText';
 import type { Artifacts, GeneratedMeta, Language, RunResult, Story, Turn } from '../../shared/types';
-import { LANGUAGE_LABELS, roleLabel, ROUND_LABELS, roundLabel } from '../../shared/types';
+import { activeMs, LANGUAGE_LABELS, roleLabel, ROUND_LABELS, roundLabel } from '../../shared/types';
 import CodeEditor from '../components/CodeEditor';
 import { DesignSections, SketchPad } from '../components/DesignPad';
 
@@ -36,6 +36,7 @@ export default function Room({ id }: { id: string }) {
   const saveTimer = useRef<any>(null);
   const recorder = useRef<AnswerRecorder | null>(null);
   const uploaded = useRef<{ audioId: string; seconds: number } | null>(null);
+  const savedDraft = useRef('');
   const readyAt = useRef<number>(Date.now());
   const [recording, setRecording] = useState(false);
   const [hasRecording, setHasRecording] = useState(false);
@@ -59,6 +60,10 @@ export default function Room({ id }: { id: string }) {
       .then((v) => {
         if (v.session.status === 'completed') return go(`/review/${id}`);
         setView(v);
+        if (v.session.pausedDraft) {
+          savedDraft.current = v.session.pausedDraft;
+          setDraft(v.session.pausedDraft);
+        }
         setArt(v.session.artifacts || {});
         setTab(v.problem ? 'code' : v.session.round === 'system_design' ? 'design' : v.brief ? 'brief' : v.current?.storyPrompt ? 'stories' : 'notes');
       })
@@ -81,7 +86,7 @@ export default function Room({ id }: { id: string }) {
       lastSpoken.current = last.id;
       readyAt.current = Date.now();
       // Thinking time is measured from when the question finishes being read aloud.
-      if (speakOn && synthesisSupported) speak(last.text, () => (readyAt.current = Date.now()));
+      if (speakOn && synthesisSupported && !view?.session.pausedAt) speak(last.text, () => (readyAt.current = Date.now()));
     }
   }, [turns.length]);
 
@@ -101,8 +106,9 @@ export default function Room({ id }: { id: string }) {
   };
 
   const s = view?.session;
-  const elapsed = s ? (now - s.startedAt) / 1000 : 0;
+  const elapsed = s ? activeMs(s, now) / 1000 : 0;
   const budget = s ? s.durationMin * 60 : 0;
+  const paused = !!s?.pausedAt;
   const current = view?.current;
   const canAnswer = s && (s.phase === 'question' || s.phase === 'closing');
 
@@ -151,6 +157,29 @@ export default function Room({ id }: { id: string }) {
       if (!rec.supported && whisperOn) await whisperDraft();
     }
   };
+  // ── Pause (coaching only): the server keeps the pause, so it survives a reload.
+  const pause = () => {
+    stopSpeaking();
+    if (listening) stopVoice();
+    savedDraft.current = draft;
+    act('Pausing…', async () => { await flushArt(); return api.pauseSession(id, draft); });
+  };
+  const resume = () =>
+    act('Resuming…', async () => {
+      const v = await api.resumeSession(id);
+      // Leave the break out of typing time and thinking time too.
+      const gap = s?.pausedAt ? Date.now() - s.pausedAt : 0;
+      if (typingStart.current) typingStart.current = Math.min(Date.now(), typingStart.current + gap);
+      readyAt.current = Math.min(Date.now(), readyAt.current + gap);
+      return v;
+    });
+  // The last spoken words can reach the draft just after pausing; save those too.
+  useEffect(() => {
+    if (!paused || draft === savedDraft.current) return;
+    savedDraft.current = draft;
+    api.pauseSession(id, draft).catch((e) => setErr(e.message));
+  }, [paused, draft]);
+
   const uploadRecording = async () => {
     const r = recorder.current;
     if (!r?.hasAudio) return undefined;
@@ -178,7 +207,7 @@ export default function Room({ id }: { id: string }) {
   };
 
   const submit = async () => {
-    if (!draft.trim()) return;
+    if (!draft.trim() || paused) return;
     if (listening) await stopVoice();
     let audioId: string | undefined;
     let metrics;
@@ -260,6 +289,9 @@ export default function Room({ id }: { id: string }) {
         <span className="muted">Question {Math.min(s.qIndex + 1, s.plan.length)} of {s.plan.length}</span>
         <span className="spacer" />
         <span className={`timer ${elapsed > budget ? 'over' : ''}`}>{fmt(elapsed)} / {fmt(budget)}</span>
+        {s.mode === 'coaching' && canAnswer && (
+          <button className="small" onClick={paused ? resume : pause} disabled={!!thinking}>{paused ? '▶ Resume' : '⏸ Pause'}</button>
+        )}
         {synthesisSupported && (
           <button className="small ghost" onClick={() => { setSpeakOn(!speakOn); if (speakOn) stopSpeaking(); }} title="Read questions aloud">
             {speakOn ? '🔊 Voice on' : '🔇 Voice off'}
@@ -288,6 +320,7 @@ export default function Room({ id }: { id: string }) {
           {current?.generated && <SourceLine g={current.generated} />}
           {canAnswer ? (
             <div className="composer">
+              {paused && <div className="notice" style={{ marginBottom: 8 }}>Paused. The timer is stopped and your answer is saved. Press Resume to continue.</div>}
               {rec.error && !(recordingSupported && whisperOn && !rec.supported) && <div className="notice warn" style={{ marginBottom: 8 }}>{rec.error}</div>}
               {recErr && <div className="notice warn" style={{ marginBottom: 8 }}>{recErr}</div>}
               {checkTerms && !listening && (
@@ -298,7 +331,7 @@ export default function Room({ id }: { id: string }) {
               )}
               <div className="row" style={{ marginBottom: 6 }}>
                 {(rec.supported || (recordingSupported && whisperOn)) && (
-                  <button className={listening ? 'rec' : ''} onClick={() => (listening ? stopVoice() : startVoice())} disabled={!!thinking || whisperBusy}>
+                  <button className={listening ? 'rec' : ''} onClick={() => (listening ? stopVoice() : startVoice())} disabled={!!thinking || paused || whisperBusy}>
                     {listening ? '■ Stop — review my answer' : hasRecording ? '🎙 Continue speaking' : '🎙 Speak answer'}
                   </button>
                 )}
@@ -329,17 +362,17 @@ export default function Room({ id }: { id: string }) {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
                 }}
-                disabled={!!thinking}
+                disabled={!!thinking || paused}
               />
               <div className="row" style={{ marginTop: 8 }}>
-                <button className="primary" onClick={submit} disabled={!!thinking || !draft.trim()}>Submit answer</button>
+                <button className="primary" onClick={submit} disabled={!!thinking || paused || !draft.trim()}>Submit answer</button>
                 {s.mode === 'coaching' && s.phase === 'question' && (
-                  <button onClick={() => act('Coach is preparing a hint…', () => api.hint(id))} disabled={!!thinking}>
+                  <button onClick={() => act('Coach is preparing a hint…', () => api.hint(id))} disabled={!!thinking || paused}>
                     Hint ({s.hints.filter((h) => h.questionId === current?.id).length}/4)
                   </button>
                 )}
                 {s.phase === 'question' && (
-                  <button className="ghost" onClick={() => act('Next question…', () => api.next(id))} disabled={!!thinking}>
+                  <button className="ghost" onClick={() => act('Next question…', () => api.next(id))} disabled={!!thinking || paused}>
                     {s.qIndex + 1 >= s.plan.length ? 'Finish questions' : 'Next question →'}
                   </button>
                 )}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, go, type LoopSuggestion, type NoteFolderSummary, type PracticeNext, type ReviewQueue, type SessionSummary, type StartSource } from '../api';
-import { useApp } from '../main';
+import { useApp } from '../appState';
 import type { CustomRole, Loop, LoopRound, Mode, Profile, Resume, Role, RoundType } from '../../shared/types';
 import { LEVEL_LABELS, ROLE_LABELS, ROLE_ROUNDS, ROLES, ROUND_LABELS, roleLabel, roundLabel } from '../../shared/types';
 import CustomRoleEditor from '../components/CustomRoleEditor';
