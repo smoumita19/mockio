@@ -1,3 +1,4 @@
+import type { LiveVoiceStatus } from '../shared/voice';
 import type {
   PracticeSource, CardRating, StudyAttempt, StudyCardProgress, StudyExtras, StudyConfidence, StudyImportResult, StudyImportPreview, StudyImportSaved, StudyWorkbook, SheetPlan, StudyProgress, StudyQuestion, CustomRole, AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Quiz, QuizOverview, Resume, WhisperResult, WhisperStatus,
 } from '../shared/types';
@@ -124,12 +125,13 @@ export interface ResumeText {
 export type StartSource = { kind: 'resume' } | { kind: 'notes'; folderId: string } | { kind: 'study'; questionIds: string[]; label: string };
 
 export const api = {
-  status: () => req<{ ai: AiStatus; whisper: WhisperStatus; settings: Settings; dataFile: string; runtimes: Record<Language, boolean> }>('GET', '/api/status'),
+  status: () => req<{ ai: AiStatus; whisper: WhisperStatus; liveVoice: LiveVoiceStatus; settings: Settings; dataFile: string; runtimes: Record<Language, boolean> }>('GET', '/api/status'),
   profiles: () => req<Profile[]>('GET', '/api/profiles'),
   saveSettings: (s: Partial<Settings>) => req<{ settings: Settings; ai: AiStatus }>('PUT', '/api/settings', s),
   testAi: () => req<{ ok: boolean; msg: string; ms: number; provider: ProviderId; model?: string }>('POST', '/api/ai/test'),
   models: (provider: ProviderId) => req<{ id: string; label?: string }[]>('GET', `/api/ai/models?provider=${provider}`),
   presets: () => req<Preset[]>('GET', '/api/ai/presets'),
+  voicePass: () => req<{ url: string; setup: unknown }>('POST', '/api/voice/pass'),
   skills: () => req<Record<string, { id: string; label: string; kind: string }>>('GET', '/api/skills'),
 
   sessions: () => req<SessionSummary[]>('GET', '/api/sessions'),

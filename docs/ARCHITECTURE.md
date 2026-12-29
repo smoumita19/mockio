@@ -32,7 +32,7 @@ This document explains how those pieces fit together and where to make changes. 
 3. The AI runs through the local Claude Code CLI by default.
 4. All data is one JSON file, plus the recordings.
 
-Nothing leaves the machine unless you turn on web search for fresh questions or choose an API provider. The server listens only on `127.0.0.1` and has no login, because it is built for one person on their own computer.
+Nothing leaves the machine unless you turn on web search for fresh questions, choose an API provider or turn on the natural voice. The server listens only on `127.0.0.1` and has no login, because it is built for one person on their own computer.
 
 **How to read the diagrams below.** Colours say who does each step: purple is the AI, blue is Mockio's own code, green is you, and amber is saved data. Red marks a dead end. Numbers give the order when there is one path.
 
@@ -309,6 +309,8 @@ A test spec is either a function with input/expected cases or a class with scrip
 This is not a security sandbox. It is safe only because the one person running the app is also the one writing the code. Hosting the app publicly would need real isolation.
 
 ## Voice and delivery
+
+**Reading aloud.** `speak` in `web/speech.ts` uses the browser's voice, or Gemini Live when it is turned on in Settings. For Live, `server/voice.ts` trades the Gemini key for a single-use token (`POST /api/voice/pass`), and `web/liveVoice.ts` opens a WebSocket from the page to Google and plays the sound. Only the line's text is sent, inside `<line>` tags so that the model reads it and does not answer it. `offScript` in `shared/voice.ts` compares what was said with the line. If they differ, or anything fails, the browser's voice reads the line, and Live is tried again after a minute.
 
 ```mermaid
 flowchart TD

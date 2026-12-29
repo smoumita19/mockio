@@ -11,6 +11,7 @@ import { createCanvas, PDFDocument } from '@napi-rs/canvas';
 import { readPdf } from '../server/pdf.js';
 import { loadStudyFiles, parseStudyFile } from '../server/content/studyFiles.js';
 import { activeMs } from '../shared/types.js';
+import { offScript, spokenText } from '../shared/voice.js';
 import { filterStudy, NO_FILTER } from '../shared/studySearch.js';
 import { FAKE_GOOGLE_PORT, sheetChecks } from './e2e-sheets.js';
 
@@ -29,7 +30,7 @@ function ok(cond: any, msg: string) {
 }
 
 async function startServer() {
-  server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], { env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, MOCKIO_GOOGLE_DOCS_URL: `http://127.0.0.1:${FAKE_GOOGLE_PORT}` }, stdio: 'ignore' });
+  server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], { env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, MOCKIO_KEYCHAIN: '', MOCKIO_GEMINI_TOKEN_URL: 'http://127.0.0.1:5296/token', MOCKIO_GOOGLE_DOCS_URL: `http://127.0.0.1:${FAKE_GOOGLE_PORT}` }, stdio: 'ignore' });
   for (let i = 0; i < 60; i++) {
     try {
       await fetch(BASE + '/api/status');
@@ -1168,6 +1169,28 @@ async function main() {
   ok(!exported.includes('test-gemini-key'), 'API keys are not included in exports');
   st = await call('PUT', '/api/settings', { apiKeys: { gemini: '' } });
   ok(!st.ai.available && !st.settings.apiKeysSet?.gemini, 'removing the key turns the provider off');
+
+  console.log('  Natural voice (local fake, no cost)');
+  const pass = () => call('POST', '/api/voice/pass').then((r) => r, (e) => String(e.message));
+  ok(/is off/.test(await pass()), 'no pass while the natural voice is off');
+  await call('PUT', '/api/settings', { voice: 'live', liveVoice: 'Charon' });
+  ok(!(await call('GET', '/api/status')).liveVoice.available && /No Gemini key/.test(await pass()), 'without a key it is unavailable and says why');
+  await call('PUT', '/api/settings', { apiKeys: { gemini: 'test-gemini-key-123456789' } });
+  let tokenStatus = 200, sentKey: unknown;
+  const tokens = (await import('node:http')).createServer((req, res) => {
+    sentKey = req.headers['x-goog-api-key'];
+    res.writeHead(tokenStatus, { 'Content-Type': 'application/json' }).end(JSON.stringify({ name: 'auth_tokens/one-use' }));
+  });
+  await new Promise<void>((r) => tokens.listen(5296, '127.0.0.1', () => r()));
+  const p1 = await pass();
+  ok(sentKey === 'test-gemini-key-123456789' && /one-use/.test(p1.url) && p1.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName === 'Charon' && !JSON.stringify(p1).includes('test-gemini-key'), 'the page gets a one-use pass and the chosen voice, never the key');
+  tokenStatus = 429;
+  ok(/limit is reached/.test(await pass()), 'a reached limit is explained');
+  tokens.close();
+  await call('PUT', '/api/settings', { voice: 'browser', apiKeys: { gemini: '' } });
+  const line = 'Coach: you covered isolation levels. Missing: what happens on rollback. Try again in two sentences.';
+  ok(!offScript(line, line) && !offScript('Given an array of integers,how would you find the longest run in O of n?', 'Given an array of integers, how would you find the longest run in O(n)?') && offScript('When a transaction rolls back, Spring resets the affected entity state in memory to match', line), 'a voice that answers instead of reading is caught');
+  ok(spokenText('[Brief — see the Brief tab] Any questions? (Answer, or end the round.)') === 'Any questions?', 'screen pointers are not read aloud');
 
   const presets = await call('GET', '/api/ai/presets');
   ok(presets.length >= 8 && presets.every((p: any) => p.baseUrl && p.keyUrl && p.free), `${presets.length} free-provider presets: ${presets.map((p: any) => p.label).join(', ')}`);

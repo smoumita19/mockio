@@ -12,6 +12,7 @@ Everything the [README](../README.md) leaves out.
 - [Roles](#roles)
 - [Notes from your PDFs, with chat, quiz, Excel and PDF downloads](#notes-from-your-pdfs-with-chat-quiz-excel-and-pdf-downloads)
 - [Voice and delivery feedback (free, offline)](#voice-and-delivery-feedback-free-offline)
+- [Natural interviewer voice (optional)](#natural-interviewer-voice-optional)
 - [Data](#data)
 - [Changing the code](#changing-the-code)
 - [Running the tests](#running-the-tests)
@@ -231,6 +232,17 @@ For accurate technical terms and filler-word counts, install local Whisper once:
 ```
 
 Whisper is used only for the verbatim text and filler words. Timing comes from the browser's own measurements, because Whisper's word timestamps were unreliable on this model. Recordings are stored in `data/audio/`.
+
+## Natural interviewer voice (optional)
+
+By default your computer's own voice reads the questions. For a voice that sounds like a person, go to **Settings → Voice** and choose **Natural voice (Gemini Live)**. It needs a free Gemini key: save one under **AI provider → Google Gemini**, then switch back to the AI you use. On a Mac you can keep the key in the Keychain instead (paste it when asked; it stays hidden):
+
+```bash
+security add-generic-password -U -a mockio -s mockio-gemini -w
+```
+
+- **Privacy:** the lines the interviewer and coach say are sent to Google, and they can quote your answers. Your microphone is not sent. On the free tier, people may review the text and Google may use it to improve its products.
+- **Backup:** if Google cannot be reached, a limit is reached, or the voice does not keep to the question, your computer's voice reads the line and the page says why.
 
 ## Data
 

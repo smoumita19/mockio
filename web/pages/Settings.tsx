@@ -7,10 +7,11 @@ import { LANGUAGE_LABELS, ROLE_LABELS, ROLE_ROUNDS, ROLES, ROUND_LABELS, roleLab
 const GEN_ROUNDS: RoundType[] = ['technical', 'system_design', 'coding', 'behavioral', 'project', 'recruiter'];
 import { useApp } from '../appState';
 import { recognitionSupported, synthesisSupported } from '../speech';
+import { LIVE_VOICES } from '../../shared/voice';
 import { recordingSupported } from '../recorder';
 
 export default function SettingsPage() {
-  const { ai, settings, refresh, whisper } = useApp();
+  const { ai, settings, refresh, whisper, liveVoice } = useApp();
   const [msg, setMsg] = useState('');
   const [runtimes, setRuntimes] = useState<Record<Language, boolean> | null>(null);
   const [bank, setBank] = useState<GeneratedQuestion[]>([]);
@@ -150,6 +151,22 @@ export default function SettingsPage() {
           <input type="checkbox" style={{ width: 'auto' }} checked={settings.speakQuestions} onChange={(e) => save({ speakQuestions: e.target.checked })} />
           Read questions aloud by default
         </label>
+        <div className="row" style={{ marginTop: 8 }}>
+          <label htmlFor="voice" style={{ margin: 0 }}>Interviewer's voice</label>
+          <select id="voice" value={settings.voice === 'live' ? 'live' : 'browser'} onChange={(e) => save({ voice: e.target.value as 'browser' | 'live' })} style={{ width: 'auto' }}>
+            <option value="browser">Your computer's voice (nothing extra is sent)</option>
+            <option value="live" disabled={!liveVoice?.available}>Natural voice (Gemini Live)</option>
+          </select>
+          {settings.voice === 'live' && (
+            <select aria-label="Natural voice" value={settings.liveVoice || LIVE_VOICES[0].id} onChange={(e) => save({ liveVoice: e.target.value })} style={{ width: 'auto' }}>
+              {LIVE_VOICES.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+            </select>
+          )}
+        </div>
+        <small className="muted">
+          {liveVoice && !liveVoice.available ? liveVoice.detail + ' ' : ''}
+          The natural voice sends the interviewer's lines to Google. They can quote your answers. Your microphone is not sent. On Google's free tier, people may review the text and it may be used to improve Google's products.
+        </small>
       </div>
 
       <div className="card">

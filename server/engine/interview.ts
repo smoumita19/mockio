@@ -117,6 +117,12 @@ function context(s: Session, q?: Question, story?: Story): string {
   return lines.join('\n\n');
 }
 
+// For lines that are said to the candidate (not for grading).
+const SPOKEN =
+  ' This line is read aloud, so write it the way a real person talks across the table: contractions, short sentences, plain words, no lists or formatting. Open with a brief, neutral reaction to something specific they said (a few words, such as "Okay, so you put Kafka in front of it"), and vary how you open. A reaction is not a verdict: never say whether the answer was good, right or wrong unless the task asks you to.';
+
+const MOVE_ON = ['Okay, let\'s move on.', 'Alright, next one.', 'Okay, let\'s switch gears.', 'Got it. Here\'s another one.'];
+
 function system(s: Session): string {
   const p = profileFor(s.profileId);
   return [
@@ -297,7 +303,8 @@ export async function startSession(o: StartOpts): Promise<Session> {
   const style = [s.profileId ? profileFor(s.profileId).label + ' style' : '', s.company ? `targeting ${s.company}` : ''].filter(Boolean).join(', ');
   s.turns.push(turn({ who: 'system', kind: 'info', text: intro + (style ? ` (${style}.)` : '') }));
   if (freshNote) s.turns.push(turn({ who: 'system', kind: 'info', text: freshNote }));
-  s.turns.push(turn({ who: 'interviewer', kind: 'question', text: questionText(q, true, s), questionId: q.id, persona: personaFor(q), source: 'demo' }));
+  const hello = q.persona || o.retryOf ? '' : "Hi, thanks for making the time. I'll be your interviewer today, so let's get started. ";
+  s.turns.push(turn({ who: 'interviewer', kind: 'question', text: hello + questionText(q, true, s), questionId: q.id, persona: personaFor(q), source: 'demo' }));
   if (o.loopId) {
     const loop = store.get<Loop>('loops', o.loopId);
     if (loop && o.loopRoundIndex !== undefined && loop.rounds[o.loopRoundIndex]) {
@@ -309,7 +316,8 @@ export async function startSession(o: StartOpts): Promise<Session> {
   return save(s);
 }
 
-async function advance(s: Session) {
+/** `bridge`: the interviewer's own words for leaving the last question. */
+async function advance(s: Session, bridge?: string) {
   s.qIndex += 1;
   if (s.qIndex >= s.plan.length) {
     s.phase = 'closing';
@@ -320,14 +328,14 @@ async function advance(s: Session) {
         who: 'interviewer',
         kind: 'closing',
         persona,
-        text: 'That is all from my side. Do you have any questions for me? (Answer, or end the round for feedback.)',
+        text: 'Okay, that\'s everything from my side. Do you have any questions for me? (Answer, or end the round for feedback.)',
       }),
     );
     return;
   }
   const q = getQuestion(s.plan[s.qIndex])!;
   if (q.problemId && !s.artifacts.code) await initCode(s, q.problemId, getSettings().codeLanguage);
-  s.turns.push(turn({ who: 'interviewer', kind: 'question', text: questionText(q, !q.briefId || s.qIndex === 0, s), questionId: q.id, persona: personaFor(q), source: 'demo' }));
+  s.turns.push(turn({ who: 'interviewer', kind: 'question', text: `${bridge || MOVE_ON[s.qIndex % MOVE_ON.length]} ${questionText(q, !q.briefId || s.qIndex === 0, s)}`, questionId: q.id, persona: personaFor(q), source: 'demo' }));
 }
 
 export async function submitAnswer(
@@ -368,7 +376,7 @@ export async function submitAnswer(
           .map((t) => `${t.who.toUpperCase()}: ${t.who === 'candidate' ? bestText(t) : t.text}`)
           .join('\n');
         const r = await callClaude(
-          system(s),
+          system(s) + SPOKEN,
           `${context(s)}\n\nRECENT TRANSCRIPT:\n${transcript}\n\nThe interview is over and the candidate is asking you a question: "${text}"\n\nTASK: Answer it the way a thoughtful real interviewer would, in spoken style, max 90 words. If they ask how they did or what to improve, give one or two honest, specific observations from this round (quote them briefly) without a hire verdict, and say detailed feedback follows. If they ask about the company, team or role, answer as a generic interviewer for this kind of role and say plainly that you are a practice interviewer and cannot speak for a real company. Do not invent facts about a real company.${persona ? ` Stay in character as ${persona}.` : ''} JSON: {"text": "..."}`,
           getSettings().model,
         );
@@ -393,7 +401,7 @@ export async function submitAnswer(
       s,
       async () => {
         const r = await callClaude(
-          system(s) + ' You are in COACHING mode: be supportive but honest.',
+          system(s) + ' You are in COACHING mode: be supportive but honest.' + SPOKEN,
           `${context(s, q, story)}\n\nTASK: Briefly coach the candidate on their latest attempt (max 70 words): what it covered, the single most important thing missing (if any), and invite a retry. Do not give the full answer. JSON: {"text": "..."}`,
           getSettings().model,
         );
@@ -412,16 +420,20 @@ export async function submitAnswer(
   const max = (s.format === 'drill' ? MAX_FOLLOWUPS[q.round] + 1 : MAX_FOLLOWUPS[q.round]) + profileFor(s.profileId).followupDelta;
   let next: { text: string; probe: string } | null = null;
   let source: 'ai' | 'demo' = 'demo';
+  let bridge: string | undefined;
   if (asked < max) {
     const r = await withFallback(
       s,
       async () => {
         const out = await callClaude(
-          system(s),
-          `${context(s, q, story)}\n\nFollow-ups already asked on this question: ${asked} of max ${max}. Probes used: ${(s.probesAsked[q.id] || []).join(', ') || 'none'}.\n\nTASK: Decide whether to ask ONE follow-up on the current question or move on. Priorities: (1) an unsupported claim in their latest answer — quote it and ask how they know; (2) an unexplained trade-off; (3) an uncovered rubric point. ${q.round === 'coding' ? 'For coding, probe how they spotted the pattern from the constraints, why the approach is correct, which edge cases matter, and how they derived BOTH time and space complexity. ' : ''}${story ? 'They are using a saved story: probe it from an angle not yet covered (ownership, decision, trade-off, substantiated outcome, what they would change). ' : ''}${q.persona ? `Stay in character as ${q.persona}. ` : ''}When you quote or paraphrase the candidate, stay faithful to what they actually said (prefer quoting); never attribute a claim or design they did not state. If their latest message is a clarifying question, answer it briefly as an interviewer would (state reasonable assumptions) instead of probing. If the answer already covers the rubric well, move on. JSON: {"action": "followup" | "next", "text": "<follow-up, spoken style, max 45 words>", "probe": "<rubric skill id, or 'claim' or 'tradeoff'>"}`,
+          system(s) + SPOKEN,
+          `${context(s, q, story)}\n\nFollow-ups already asked on this question: ${asked} of max ${max}. Probes used: ${(s.probesAsked[q.id] || []).join(', ') || 'none'}.\n\nTASK: Decide whether to ask ONE follow-up on the current question or move on. Priorities: (1) an unsupported claim in their latest answer — quote it and ask how they know; (2) an unexplained trade-off; (3) an uncovered rubric point. ${q.round === 'coding' ? 'For coding, probe how they spotted the pattern from the constraints, why the approach is correct, which edge cases matter, and how they derived BOTH time and space complexity. ' : ''}${story ? 'They are using a saved story: probe it from an angle not yet covered (ownership, decision, trade-off, substantiated outcome, what they would change). ' : ''}${q.persona ? `Stay in character as ${q.persona}. ` : ''}When you quote or paraphrase the candidate, stay faithful to what they actually said (prefer quoting); never attribute a claim or design they did not state. If their latest message is a clarifying question, answer it briefly as an interviewer would (state reasonable assumptions) instead of probing. If the answer already covers the rubric well, move on. JSON: {"action": "followup" | "next", "text": "<follow-up: the short reaction, then the question, max 45 words. When moving on: only a short bridge to the next topic, max 15 words, no question and no verdict>", "probe": "<rubric skill id, or 'claim' or 'tradeoff'>"}`,
           getSettings().model,
         );
-        return out.action === 'followup' && out.text ? { text: String(out.text), probe: String(out.probe || 'ai') } : null;
+        if (out.action === 'followup' && out.text) return { text: String(out.text), probe: String(out.probe || 'ai') };
+        const line = typeof out.text === 'string' ? out.text.trim() : '';
+        if (line && line.length <= 160 && !line.includes('?')) bridge = line;
+        return null;
       },
       () => demoFollowup(s, q, text, story),
     );
@@ -434,7 +446,7 @@ export async function submitAnswer(
     s.probesAsked[q.id] = [...(s.probesAsked[q.id] || []), next.probe];
     s.turns.push(turn({ who: 'interviewer', kind: 'followup', text: next.text, questionId: q.id, persona: personaFor(q), source }));
   } else {
-    await advance(s);
+    await advance(s, bridge);
   }
   return save(s);
 }
@@ -493,7 +505,7 @@ export async function requestHint(id: string): Promise<Session> {
   const { value, source } = await withFallback(
     s,
     async () => {
-      const r = await callClaude(system(s) + ' You are in COACHING mode.', `${context(s, q)}\n\nTASK (hint level ${level}/4): ${instructions[level]} JSON: {"text": "..."}`, getSettings().model);
+      const r = await callClaude(system(s) + ' You are in COACHING mode.' + SPOKEN, `${context(s, q)}\n\nTASK (hint level ${level}/4): ${instructions[level]} JSON: {"text": "..."}`, getSettings().model);
       return String(r.text);
     },
     () => demoHint(s, q, level),

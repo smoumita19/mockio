@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, go, type SessionView } from '../api';
 import { useApp } from '../appState';
 import { useRecognition, speak, stopSpeaking, synthesisSupported } from '../speech';
+import { closeLive } from '../liveVoice';
 import { AnswerRecorder, recordingSupported } from '../recorder';
 import CodeText from '../components/CodeText';
 import type { Artifacts, GeneratedMeta, Language, RunResult, Story, Turn } from '../../shared/types';
@@ -29,7 +30,10 @@ export default function Room({ id }: { id: string }) {
   const [running, setRunning] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [confirmEnd, setConfirmEnd] = useState(false);
-  const [speakOn, setSpeakOn] = useState(true);
+  const [speakChoice, setSpeakOn] = useState<boolean>(); // the button in this room, over the setting
+  const speakOn = speakChoice ?? settings?.speakQuestions ?? true;
+  const [voiceProblem, setVoiceProblem] = useState('');
+  const say = (text: string, onEnd?: () => void) => speak(text, { live: settings?.voice === 'live', onEnd, onLive: setVoiceProblem });
   const typingStart = useRef<number>(0);
   const lastSpoken = useRef<string>('');
   const scroller = useRef<HTMLDivElement>(null);
@@ -51,10 +55,6 @@ export default function Room({ id }: { id: string }) {
   });
 
   useEffect(() => {
-    if (settings) setSpeakOn(settings.speakQuestions);
-  }, [settings?.speakQuestions]);
-
-  useEffect(() => {
     api
       .session(id)
       .then((v) => {
@@ -73,6 +73,7 @@ export default function Room({ id }: { id: string }) {
     return () => {
       clearInterval(t);
       stopSpeaking();
+      closeLive();
       recorder.current?.dispose();
     };
   }, [id]);
@@ -82,13 +83,13 @@ export default function Room({ id }: { id: string }) {
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' });
     const last = [...turns].reverse().find((t) => t.who === 'interviewer' || t.who === 'coach');
-    if (last && last.id !== lastSpoken.current) {
+    if (settings && last && last.id !== lastSpoken.current) {
       lastSpoken.current = last.id;
       readyAt.current = Date.now();
       // Thinking time is measured from when the question finishes being read aloud.
-      if (speakOn && synthesisSupported && !view?.session.pausedAt) speak(last.text, () => (readyAt.current = Date.now()));
+      if (speakOn && synthesisSupported && !view?.session.pausedAt) say(last.text, () => (readyAt.current = Date.now()));
     }
-  }, [turns.length]);
+  }, [turns.length, !!settings]);
 
   // Debounced artifact autosave.
   const updateArt = (patch: Partial<Artifacts>) => {
@@ -313,7 +314,7 @@ export default function Room({ id }: { id: string }) {
       <div className="room">
         <div className="card stack" style={{ gap: 0 }}>
           <div className="transcript" ref={scroller}>
-            {turns.map((t) => <Message key={t.id} t={t} onReplay={() => speak(t.text)} />)}
+            {turns.map((t) => <Message key={t.id} t={t} onReplay={() => say(t.text)} />)}
             {thinking && <div className="thinking">{thinking}</div>}
           </div>
 
@@ -322,6 +323,7 @@ export default function Room({ id }: { id: string }) {
             <div className="composer">
               {paused && <div className="notice" style={{ marginBottom: 8 }}>Paused. The timer is stopped and your answer is saved. Press Resume to continue.</div>}
               {rec.error && !(recordingSupported && whisperOn && !rec.supported) && <div className="notice warn" style={{ marginBottom: 8 }}>{rec.error}</div>}
+              {voiceProblem && speakOn && <div className="notice" style={{ marginBottom: 8 }}>Using your computer's voice for now: the natural voice had a problem ({voiceProblem}).</div>}
               {recErr && <div className="notice warn" style={{ marginBottom: 8 }}>{recErr}</div>}
               {checkTerms && !listening && (
                 <div className="notice" style={{ marginBottom: 8 }}>

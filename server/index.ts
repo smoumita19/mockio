@@ -11,6 +11,7 @@ import {
   saveAudio, audioPath, transcribeAudio, regradeSession,
 } from './engine/interview.js';
 import { whisperStatus } from './whisper.js';
+import { liveVoicePass, liveVoiceStatus } from './voice.js';
 import { callModel, listModels, webSearchAvailable } from './engine/llm.js';
 import { OPENAI_PRESETS } from './engine/providers/openai.js';
 import { publicSettings, saveSettings } from './settings.js';
@@ -55,7 +56,8 @@ seedStories();
 recoverInterrupted();
 
 // ── Meta ───────────────────────────────────────────────────────────────
-app.get('/api/status', wrap(async () => ({ ai: aiStatus(), whisper: whisperStatus(true), settings: publicSettings(), dataFile: store.file, runtimes: await runtimes() })));
+app.get('/api/status', wrap(async () => ({ ai: aiStatus(), whisper: whisperStatus(true), liveVoice: await liveVoiceStatus(), settings: publicSettings(), dataFile: store.file, runtimes: await runtimes() })));
+app.post('/api/voice/pass', wrap(() => liveVoicePass()));
 app.get('/api/skills', wrap(() => SKILLS));
 app.get('/api/profiles', wrap(() => PROFILES));
 

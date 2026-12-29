@@ -1,5 +1,7 @@
 // Browser speech: recognition (mic → text) and synthesis (spoken questions).
 // Both degrade gracefully: the text box always works.
+import { spokenText } from '../shared/voice';
+import { speakLive, stopLive } from './liveVoice';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 const SR: any = typeof window !== 'undefined' ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition : undefined;
@@ -97,11 +99,10 @@ export function useRecognition(onFinal: (text: string) => void) {
   return { supported: recognitionSupported, listening, interim, error, start, stop, takeDuration };
 }
 
-export function speak(text: string, onEnd?: () => void) {
+function speakBrowser(line: string, onEnd?: () => void) {
   if (!synthesisSupported) { onEnd?.(); return; }
   window.speechSynthesis.cancel();
-  // Skip bracketed UI pointers like "[… see the Brief tab]" when reading aloud.
-  const u = new SpeechSynthesisUtterance(text.replace(/\[[^\]]*\]/g, '').replace(/\((Answer|answer)[^)]*\)/g, ''));
+  const u = new SpeechSynthesisUtterance(line);
   u.rate = 1.02;
   const voices = window.speechSynthesis.getVoices();
   const v = voices.find((x) => /en-(US|GB)/.test(x.lang) && /Samantha|Daniel|Google|Natural/i.test(x.name)) || voices.find((x) => x.lang.startsWith('en'));
@@ -110,6 +111,27 @@ export function speak(text: string, onEnd?: () => void) {
   window.speechSynthesis.speak(u);
 }
 
+const LIVE_RETRY_MS = 60_000;
+let liveDownUntil = 0;
+
+/** Read a line aloud. With `live`, Gemini reads it, and the browser's voice takes over if that fails. */
+export function speak(text: string, o: { live?: boolean; onEnd?: () => void; onLive?: (problem: string) => void } = {}) {
+  stopSpeaking();
+  const line = spokenText(text);
+  if (!line) { o.onEnd?.(); return; }
+  if (!o.live || Date.now() < liveDownUntil) return speakBrowser(line, o.onEnd);
+  speakLive(
+    line,
+    () => { o.onLive?.(''); o.onEnd?.(); },
+    (why) => {
+      liveDownUntil = Date.now() + LIVE_RETRY_MS;
+      o.onLive?.(why);
+      speakBrowser(line, o.onEnd);
+    },
+  );
+}
+
 export function stopSpeaking() {
+  stopLive();
   if (synthesisSupported) window.speechSynthesis.cancel();
 }

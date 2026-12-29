@@ -447,6 +447,10 @@ export interface Settings {
   model: string;
   background: string;
   speakQuestions: boolean;
+  /** Who reads aloud: the browser's own voice, or Gemini Live (sends the interviewer's lines to Google). Default 'browser'. */
+  voice?: 'browser' | 'live';
+  /** One of LIVE_VOICES in shared/voice.ts. */
+  liveVoice?: string;
   jd?: string;
   interviewDate?: string;
   role?: Role;

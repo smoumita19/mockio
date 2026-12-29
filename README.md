@@ -55,7 +55,7 @@ Mockio works without AI, but then it's reading from a script. For real follow-up
 🔒 **Free and private** · Ollama or LM Studio, on your own computer<br>
 🤖 **Already have a Claude plan?** · Claude Code CLI, no key needed
 
-[Get a free key, step by step](docs/GUIDE.md#ai-provider). An online AI receives your answers, saved profile and PDF text so it can do its job. A local one keeps them on your computer. Speech typed out by Chrome or Edge may go through the browser maker's service.
+[Get a free key, step by step](docs/GUIDE.md#ai-provider). An online AI receives your answers, saved profile and PDF text so it can do its job. A local one keeps them on your computer. The optional [natural voice](docs/GUIDE.md#natural-interviewer-voice-optional) sends the interviewer's lines to Google. Speech typed out by Chrome or Edge may go through the browser maker's service.
 
 ## Already in the box
 

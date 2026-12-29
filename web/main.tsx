@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { api } from './api';
 import { AppCtx } from './appState';
+import type { LiveVoiceStatus } from '../shared/voice';
 import type { AiStatus, Settings, WhisperStatus } from '../shared/types';
 import { PROVIDER_SHORT } from '../shared/types';
 import Home from './pages/Home';
@@ -29,10 +30,12 @@ function App() {
   const [ai, setAi] = useState<AiStatus | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [whisper, setWhisper] = useState<WhisperStatus | null>(null);
+  const [liveVoice, setLiveVoice] = useState<LiveVoiceStatus | null>(null);
   const refresh = useCallback(async () => {
     const s = await api.status();
     setAi(s.ai);
     setWhisper(s.whisper);
+    setLiveVoice(s.liveVoice);
     setSettings(s.settings);
   }, []);
   useEffect(() => {
@@ -57,7 +60,7 @@ function App() {
   );
 
   return (
-    <AppCtx.Provider value={{ ai, whisper, settings, refresh }}>
+    <AppCtx.Provider value={{ ai, whisper, liveVoice, settings, refresh }}>
       <header className="topbar">
         <a className="brand" href="#/" aria-label="Mockio home">
           <span className="brand-mark" aria-hidden="true">
