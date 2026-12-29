@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { api } from '../api';
-import type { QuizVerdict, StudyAttempt, StudyExtras, StudyProgress, StudyQuestion } from '../../shared/types';
+import { api, go } from '../api';
+import type { QuizVerdict, StudyAttempt, StudyExtras, StudyProgress, StudyQuestion, TeachSummary } from '../../shared/types';
 import { CONFIDENCE_CHOICES, CONFIDENCE_LABELS, DIFFICULTY_LABELS, MASTERY_PASSES, STUDY_LEVEL_LABELS, STUDY_TYPE_LABELS } from '../../shared/types';
 import { isDue } from '../../shared/studySearch';
 import { AnswerDiagram } from './Diagram';
@@ -28,10 +28,12 @@ const dueText = (p?: StudyProgress) =>
   !p?.dueAt ? '' : isDue(p) ? 'Due for review now' : `Next review ${new Date(p.dueAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
 
 /** One question with its answer. Give it a `key` of question and view, so that each starts fresh. */
-export default function StudyReader({ q, p, extras, ai, onExtras, view, setView, at, total, onPrev, onNext, save, onDelete, onEdit }: {
+export default function StudyReader({ q, p, extras, teachings, ai, onExtras, view, setView, at, total, onPrev, onNext, save, onDelete, onEdit }: {
   q: StudyQuestion;
   p?: StudyProgress;
   extras?: StudyExtras;
+  /** This question's teaching sessions, newest first. */
+  teachings: TeachSummary[];
   /** Whether an AI provider is connected, for diagrams. */
   ai: boolean;
   onExtras: (x: StudyExtras) => void;
@@ -165,7 +167,7 @@ export default function StudyReader({ q, p, extras, ai, onExtras, view, setView,
             </div>
           )}
           <Details q={q} open={view === 'deep'} />
-          <Footer q={q} p={p} save={save} onDelete={onDelete} onEdit={onEdit} />
+          <Footer q={q} p={p} teachings={teachings} save={save} onDelete={onDelete} onEdit={onEdit} />
         </>
       ) : choice ? (
         <div className="row">
@@ -174,11 +176,38 @@ export default function StudyReader({ q, p, extras, ai, onExtras, view, setView,
         </div>
       ) : (
         <div>
-          <p>Say your answer aloud first, as you would in an interview.</p>
-          <button className="primary" onClick={() => setShown(true)}>Show the answer</button> <small className="muted">or press space</small>
+          <p>Say your answer aloud first, as you would in an interview. Or teach it to a learner who asks questions back, to find out what you really understand.</p>
+          <button className="primary" onClick={() => setShown(true)}>Show the answer</button>
+          <TeachButton q={q} ai={ai} going={teachings.find((t) => t.status === 'active')} />
+          <div style={{ marginTop: 8 }}><small className="muted">Space shows the answer.</small></div>
         </div>
       )}
     </article>
+  );
+}
+
+/** Starts teaching this question to the AI learner, or goes back to an unfinished session. */
+function TeachButton({ q, ai, going }: { q: StudyQuestion; ai: boolean; going?: TeachSummary }) {
+  const [state, setState] = useState<'' | 'busy' | 'needs-ai'>('');
+  const [err, setErr] = useState('');
+  const start = async () => {
+    if (going) return go(`/teach/${going.id}`);
+    if (!ai) return setState('needs-ai');
+    setState('busy');
+    setErr('');
+    try {
+      go(`/teach/${(await api.startTeaching(q.id)).teaching.id}`);
+    } catch (e: any) {
+      setErr(e.message);
+      setState('');
+    }
+  };
+  return (
+    <>
+      {' '}<button onClick={start} disabled={state === 'busy'}>{state === 'busy' ? 'Getting the learner ready…' : going ? 'Continue teaching' : 'Teach it'}</button>
+      {state === 'needs-ai' && <div className="notice warn" role="status" style={{ marginTop: 10 }}>Teaching needs an AI provider. <a href="#/settings">Connect one in Settings</a>.</div>}
+      {err && <div className="notice bad" role="alert" style={{ marginTop: 10 }}>{err}</div>}
+    </>
   );
 }
 
@@ -278,7 +307,7 @@ function Details({ q, open }: { q: StudyQuestion; open: boolean }) {
 }
 
 /** What the user knows, past attempts, and where the answer comes from. */
-function Footer({ q, p, save, onDelete, onEdit }: { q: StudyQuestion; p?: StudyProgress; save: SaveProgress; onDelete: () => void; onEdit: () => void }) {
+function Footer({ q, p, teachings, save, onDelete, onEdit }: { q: StudyQuestion; p?: StudyProgress; teachings: TeachSummary[]; save: SaveProgress; onDelete: () => void; onEdit: () => void }) {
   const confidence = p?.confidence || 'not_started';
   return (
     <footer className="study-foot">
@@ -292,6 +321,14 @@ function Footer({ q, p, save, onDelete, onEdit }: { q: StudyQuestion; p?: StudyP
           <summary>History ({p.attempts.length})</summary>
           <ul className="resume-points">
             {[...p.attempts].reverse().slice(0, 10).map((a) => <Attempt key={a.ts} a={a} />)}
+          </ul>
+        </details>
+      )}
+      {teachings.some((t) => t.stopped) && (
+        <details>
+          <summary>Teaching sessions stopped early ({teachings.filter((t) => t.stopped).length})</summary>
+          <ul className="resume-points">
+            {teachings.filter((t) => t.stopped).slice(0, 10).map((t) => <li key={t.id}><a href={`#/teach/${t.id}`}>{new Date(t.startedAt).toLocaleDateString()}</a></li>)}
           </ul>
         </details>
       )}
@@ -314,6 +351,7 @@ function Attempt({ a }: { a: StudyAttempt }) {
     <li>
       {new Date(a.ts).toLocaleDateString()}: {result}
       {a.via === 'interview' && <> in <a href={`#/review/${a.sessionId}`}>an interview</a></>}
+      {a.via === 'teach' && <> by <a href={`#/teach/${a.sessionId}`}>teaching it</a></>}
       {!a.counted && ' (practice only, schedule unchanged)'}
     </li>
   );

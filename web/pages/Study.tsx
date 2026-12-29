@@ -5,7 +5,7 @@ import StudyEditor from '../components/StudyEditor';
 import StudyImport from '../components/StudyImport';
 import StudyInterview from '../components/StudyInterview';
 import StudyReader, { type SaveProgress, type StudyView } from '../components/StudyReader';
-import type { StudyCardProgress, StudyConfidence, StudyExtras, StudyProgress, StudyQuestion } from '../../shared/types';
+import type { StudyCardProgress, StudyConfidence, StudyExtras, StudyProgress, StudyQuestion, TeachSummary } from '../../shared/types';
 import { CONFIDENCE_LABELS, DIFFICULTY_LABELS, STUDY_LEVEL_LABELS, STUDY_TYPE_LABELS } from '../../shared/types';
 import { filterStudy, isDue, NO_FILTER, type StudyFilter } from '../../shared/studySearch';
 
@@ -29,6 +29,7 @@ export default function Study({ id }: { id?: string }) {
   const [panel, setPanel] = useState<'' | 'import' | 'interview' | 'new' | 'edit' | 'cards'>('');
   const [extras, setExtras] = useState<Record<string, StudyExtras>>({});
   const [cards, setCards] = useState<Record<string, StudyCardProgress>>({});
+  const [teachings, setTeachings] = useState<TeachSummary[]>([]);
   const [ai, setAi] = useState(false);
   // Pictures being drawn ahead in the background.
   const [ahead, setAhead] = useState({ waiting: 0, drawing: 0 });
@@ -44,6 +45,7 @@ export default function Study({ id }: { id?: string }) {
     setPack({ on: d.starterPack, hidden: d.hiddenBuiltIn });
     setExtras(d.extras);
     setCards(d.cards);
+    setTeachings(d.teachings);
   }).catch((e) => setErr(e.message)), []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { api.status().then((s) => setAi(s.ai.active === 'ai')).catch(() => setAi(false)); }, []);
@@ -234,6 +236,7 @@ export default function Study({ id }: { id?: string }) {
               q={current}
               p={progress[current.id]}
               extras={extras[current.id]}
+              teachings={teachings.filter((t) => t.studyId === current.id)}
               ai={ai}
               onExtras={(x) => addExtras([x])}
               view={view}

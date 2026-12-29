@@ -11,6 +11,7 @@ import Room from './pages/Room';
 import Review from './pages/Review';
 import Progress from './pages/Progress';
 import Notes from './pages/Notes';
+import Teach from './pages/Teach';
 import Study from './pages/Study';
 import ProfilePage from './pages/Profile';
 import SettingsPage from './pages/Settings';
@@ -48,13 +49,14 @@ function App() {
   else if (parts[0] === 'review' && parts[1]) page = <Review key={parts[1]} id={parts[1]} />;
   else if (parts[0] === 'progress') page = <Progress key={parts[1] || ''} tab={parts[1] === 'trends' ? 'trends' : 'review'} />;
   else if (parts[0] === 'study') page = <Study id={parts[1]} />;
+  else if (parts[0] === 'teach' && parts[1]) page = <Teach key={parts[1]} id={parts[1]} />;
   else if (parts[0] === 'notes') page = <Notes key={parts[1] || ''} folderId={parts[1]} tab={parts[2] === 'ask' || parts[2] === 'quiz' ? parts[2] : 'notes'} />;
   else if (parts[0] === 'profile' || parts[0] === 'stories') page = <ProfilePage tab={parts[0] === 'stories' || parts[1] === 'stories' ? 'stories' : 'resume'} />;
   else if (parts[0] === 'settings') page = <SettingsPage />;
   else page = <Home key={parts.join('/')} kind={parts[0] === 'practice' ? parts[1] : undefined} folderId={parts[2]} />;
 
   const nav = (path: string, label: string) => (
-    <a href={`#${path}`} className={(path === '/' ? hash === '/' || hash.startsWith('/practice') : hash.startsWith(path) || (path === '/profile' && hash.startsWith('/stories'))) ? 'active' : ''}>
+    <a href={`#${path}`} className={(path === '/' ? hash === '/' || hash.startsWith('/practice') : hash.startsWith(path) || (path === '/study' && hash.startsWith('/teach')) || (path === '/profile' && hash.startsWith('/stories'))) ? 'active' : ''}>
       {label}
     </a>
   );

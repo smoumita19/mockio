@@ -1,6 +1,6 @@
 import type { LiveVoiceStatus } from '../shared/voice';
 import type {
-  PracticeSource, CardRating, StudyAttempt, StudyCardProgress, StudyExtras, StudyConfidence, StudyImportResult, StudyImportPreview, StudyImportSaved, StudyWorkbook, SheetPlan, StudyProgress, StudyQuestion, CustomRole, AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Quiz, QuizOverview, Resume, WhisperResult, WhisperStatus,
+  PracticeSource, TeachSummary, TeachView, CardRating, StudyAttempt, StudyCardProgress, StudyExtras, StudyConfidence, StudyImportResult, StudyImportPreview, StudyImportSaved, StudyWorkbook, SheetPlan, StudyProgress, StudyQuestion, CustomRole, AiStatus, AudioMetrics, GeneratedMeta, Language, ProviderId, Loop, Profile, ProgressItem, Session, Settings, Story, RoundType, Role, Trends, NoteChat, NoteDoc, NoteFolder, NoteTerm, Quiz, QuizOverview, Resume, WhisperResult, WhisperStatus,
 } from '../shared/types';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -229,7 +229,7 @@ export const api = {
   updateTerm: (docId: string, t: NoteTerm) => req<NoteTerm>('PUT', `/api/notes/pdfs/${docId}/terms/${t.id}`, t),
   deleteTerm: (docId: string, termId: string) => req('DELETE', `/api/notes/pdfs/${docId}/terms/${termId}`),
   /** `starterPack`: whether the built-in questions are shown; `hiddenBuiltIn`: how many are hidden when not. */
-  study: () => req<{ questions: StudyQuestion[]; progress: Record<string, StudyProgress>; starterPack: boolean; hiddenBuiltIn: number; extras: Record<string, StudyExtras>; cards: Record<string, StudyCardProgress> }>('GET', '/api/study'),
+  study: () => req<{ questions: StudyQuestion[]; progress: Record<string, StudyProgress>; starterPack: boolean; hiddenBuiltIn: number; extras: Record<string, StudyExtras>; cards: Record<string, StudyCardProgress>; teachings: TeachSummary[] }>('GET', '/api/study'),
   /** The AI's diagram of a question; drawn the first time, then kept. `redo` draws a new one, `problem` says why the last could not be shown. */
   drawDiagram: (id: string, b: { redo?: boolean; problem?: string } = {}) => req<StudyExtras>('POST', `/api/study/questions/${id}/diagram`, b),
   /** Draw pictures ahead in the background; `soon` puts them first. */
@@ -253,6 +253,23 @@ export const api = {
   saveSheets: (b: { bookId: string; plans: SheetPlan[]; keys: string[] }) => req<StudyImportSaved>('POST', '/api/study/sheets/save', b),
   updateStudy: (id: string, b: { confidence?: StudyConfidence; bookmarked?: boolean; verified?: boolean }) => req<StudyProgress>('PUT', `/api/study/questions/${id}`, b),
   rateStudy: (id: string, result: StudyAttempt['result']) => req<StudyProgress>('POST', `/api/study/questions/${id}/attempt`, { result }),
+  /** Teach a question to the AI learner. An unfinished session on it is continued. */
+  startTeaching: (questionId: string) => req<TeachView>('POST', `/api/study/questions/${questionId}/teach`),
+  teaching: (id: string) => req<TeachView>('GET', `/api/teach/${id}`),
+  teach: (id: string, b: { text: string; durationSec?: number; viaVoice?: boolean }) => req<TeachView>('POST', `/api/teach/${id}/answer`, b),
+  teachHint: (id: string) => req<TeachView>('POST', `/api/teach/${id}/hint`),
+  /** Go to the closing interview answer without covering every point. */
+  teachFinal: (id: string) => req<TeachView>('POST', `/api/teach/${id}/final`),
+  stopTeaching: (id: string) => req<TeachView>('POST', `/api/teach/${id}/stop`),
+  pauseTeaching: (id: string, draft: string) => req<TeachView>('POST', `/api/teach/${id}/pause`, { draft }),
+  resumeTeaching: (id: string) => req<TeachView>('POST', `/api/teach/${id}/resume`),
+  /** Local Whisper; the recording is deleted afterwards. */
+  transcribeTeaching: async (id: string, wav: Blob) => {
+    const r = await fetch(`/api/teach/${id}/transcribe`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Upload failed');
+    return j as WhisperResult;
+  },
   deleteStudyQuestion: (id: string) => req('DELETE', `/api/study/questions/${id}`),
   importStudy: (b: { format: 'csv' | 'json'; text: string; dryRun?: boolean; allowSimilar?: boolean }) => req<StudyImportResult>('POST', '/api/study/import', b),
   importData: (d: unknown) => req('POST', '/api/import', d),

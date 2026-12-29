@@ -102,14 +102,25 @@ Coding rounds offer Java (needs a JDK), Python (needs `python3`) and JavaScript 
 
 ## Study Hub
 
-**Study Hub** holds your own study material, from spreadsheets you import and questions you write, next to a starter pack of interview questions on Core Java, Spring and Spring Boot, databases and SQL, and microservices with Kafka. The starter pack is aimed at engineers with about five to seven years of experience. Turn it off with **Starter pack** at the top; your progress on it is kept. Material is grouped by subject, topic and subtopic. Studying needs no AI and no internet; only pictures and AI-written flip cards do.
+**Study Hub** holds your own study material, from spreadsheets you import and questions you write, next to a starter pack of interview questions on Core Java, Spring and Spring Boot, databases and SQL, and microservices with Kafka. The starter pack is aimed at engineers with about five to seven years of experience. Turn it off with **Starter pack** at the top; your progress on it is kept. Material is grouped by subject, topic and subtopic. Studying needs no AI and no internet; only pictures, AI-written flip cards and **Teach it** do.
 
 - **Quick** shows the idea in plain words and the full interview answer, with details and follow-ups you can open. **In depth** opens everything. **Test myself** hides the answer until you have tried, and then asks how you did.
 - Reading a question does not count as progress. Rate yourself after **Test myself**, or set your confidence under the answer. **Mastered** is earned by passing three reviews, each on or after its due date.
+- **Teach it**, in **Test myself**, checks whether you really understand a question. See [Teach it](#teach-it).
 - **Mock interview** asks questions from your current list, starting with those that need revision. With an AI provider, the result also updates your review dates.
 - **Multiple-choice** questions show their options first. Pick one, by clicking or with `1` to `4`, and Mockio marks it and records the result.
 - **New question** adds one of your own, as a normal or multiple-choice question. **Edit** changes any question that is not built in.
 - Keys: `/` search, `j` and `k` next and previous, `b` bookmark, space to show the answer, and `1` `2` `3` to rate it.
+
+### Teach it
+
+Open a question, choose **Test myself**, then **Teach it**. An AI learner asks you to explain the question from the start, by voice or typing, and asks questions back. It needs an AI provider and makes about one request per reply.
+
+- The side panel counts the points you have explained. The others stay hidden, so that you have to remember them.
+- If you say something wrong, the learner asks a question that shows the problem. After two failed tries it explains.
+- **I'm stuck** gives a nudge, then a clue, then the explanation. That point then counts as explained with help.
+- At the end you give the whole answer in about 60 seconds. **Skip to my interview answer** goes there directly; points you have not explained count as missed.
+- The result sets your next review date: **Got it** (every point, without help), **Partly**, or **Missed it** (the main idea was missing). **Stop early** keeps the session and changes nothing.
 
 ### Pictures
 
@@ -268,6 +279,7 @@ See [docs/ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit together, wit
 - `server/engine/`: question selection, demo interviewer, Claude CLI provider, session lifecycle, progress and Practice next
 - `server/content/study/`, `server/engine/study.ts`: Study Hub questions, progress and imports
 - `server/engine/studyExtras.ts`, `shared/studyCards.ts`: diagrams and flip cards
+- `server/engine/teach.ts`, `web/pages/Teach.tsx`: teaching a question to the AI learner
 - `server/engine/sheets.ts`, `server/xlsx.ts`: spreadsheet import: reading Excel files, recognising each tab, preview and re-import
 - `server/content/profiles.ts`: interview styles
 - `server/engine/generate.ts`: web-searched / JD-tailored question generation, coding-problem validation, loop-from-JD

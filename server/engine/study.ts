@@ -101,6 +101,14 @@ export function rateStudy(id: string, result: unknown): StudyProgress {
   return save(p);
 }
 
+/** After the user taught a question to the end. */
+export function recordTeaching(id: string, result: QuizVerdict, teachingId: string) {
+  if (!getStudyQuestion(id)) return;
+  const p = getProgress(id);
+  attempt(p, { result, via: 'teach', sessionId: teachingId });
+  save(p);
+}
+
 /** After an interview on Study Hub questions is graded. A re-grade only corrects the recorded result. */
 export function recordInterview(s: Session) {
   const changed: StudyProgress[] = [];

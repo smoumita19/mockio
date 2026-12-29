@@ -905,7 +905,7 @@ export interface StudyAttempt {
   ts: number;
   result: QuizVerdict;
   /** 'recall' is the user's own rating after answering from memory. */
-  via: 'recall' | 'interview';
+  via: 'recall' | 'interview' | 'teach';
   sessionId?: string;
   /** False when it did not move the schedule: extra practice, or an interview graded without AI. */
   counted: boolean;
@@ -975,3 +975,73 @@ export interface StudyImportResult {
   duplicates: { row: number; question: string; sameAs: string; exact: boolean }[];
   invalid: { row: number; question: string; errors: string[] }[];
 }
+
+// ── Teach it ───────────────────────────────────────────────────────────
+/** One idea the user should get across while teaching. */
+export interface TeachPoint {
+  id: string;
+  /** Empty in what the page gets while the point is still hidden. */
+  label: string;
+  /** The one point without which the idea is not explained. */
+  core?: boolean;
+  /** Set when the point answers this follow-up question. */
+  followUp?: string;
+  status: 'open' | 'explained' | 'helped';
+  /** How much help was given on it: 1 nudge, 2 clue, 3 explained. */
+  help: number;
+  /** The user's own words that covered it. */
+  quote?: string;
+}
+
+/** Something wrong the user said. The learner asks about it; after two failed tries it is explained. */
+export interface TeachMistake {
+  said: string;
+  truth: string;
+  pointId?: string;
+  tries: number;
+  state: 'open' | 'fixed' | 'explained';
+}
+
+export interface TeachResult {
+  verdict: QuizVerdict;
+  /** The closing interview answer, and what the AI made of it. */
+  answer: string;
+  seconds?: number;
+  good: string;
+  improve: string;
+}
+
+/** A session in which the user explains a Study Hub question to an AI learner. */
+export interface Teaching {
+  id: string;
+  studyId: string;
+  question: string;
+  topic: string;
+  /** What the points were taken from, as it was when the session started. */
+  reference: string;
+  /** The question had no saved answer, so the AI wrote the reference. */
+  aiReference: boolean;
+  /** The question had no saved follow-ups, so the AI wrote them. */
+  aiFollowUps: boolean;
+  points: TeachPoint[];
+  mistakes: TeachMistake[];
+  turns: Turn[];
+  phase: 'teach' | 'final' | 'done';
+  status: 'active' | 'completed';
+  /** Ended before the closing answer, so there is no result. */
+  stopped?: boolean;
+  result?: TeachResult;
+  startedAt: number;
+  endedAt?: number;
+  pausedAt?: number;
+  pausedMs?: number;
+  pausedDraft?: string;
+}
+
+export interface TeachView {
+  teaching: Teaching;
+  /** Offered once the session is over. */
+  related?: { id: string; question: string };
+}
+
+export type TeachSummary = Pick<Teaching, 'id' | 'studyId' | 'status' | 'stopped' | 'startedAt'>;

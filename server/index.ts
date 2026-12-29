@@ -33,6 +33,7 @@ import { askNotes, clearChat, getChat } from './engine/notesChat.js';
 import { answerQuiz, finishQuiz, getQuiz, quizOverview, startQuiz } from './engine/quiz.js';
 import { createStudyQuestion, deleteStudyQuestion, editStudyQuestion, getStudyQuestion, importStudy, rateStudy, saveFromSession, savedFromSession, setStarterPack, studyOverview, updateStudy } from './engine/study.js';
 import { allCardProgress, allExtras, drawAhead, drawDiagram, dropCards, forgetExtras, pictureStatus, rateCard, stopDrawingAhead, writeCards } from './engine/studyExtras.js';
+import { answerTeaching, deleteTeachingsOf, finalTeaching, getTeaching, hintTeaching, pauseTeaching, resumeTeaching, startTeaching, stopTeaching, teachingSummaries, transcribeTeaching } from './engine/teach.js';
 import { previewSheets, readSheets, saveSheets } from './engine/sheets.js';
 import { folderWorkbook } from './excel.js';
 import { chatPdf, folderPdf } from './notesPdf.js';
@@ -452,7 +453,7 @@ app.delete('/api/notes/pdfs/:id/terms/:termId', wrap((req) => {
 }));
 
 // ── Study Hub ──────────────────────────────────────────────────────────
-app.get('/api/study', wrap(() => ({ ...studyOverview(), extras: allExtras(), cards: allCardProgress() })));
+app.get('/api/study', wrap(() => ({ ...studyOverview(), extras: allExtras(), cards: allCardProgress(), teachings: teachingSummaries() })));
 app.post('/api/study/import', wrap((req) => importStudy(req.body || {})));
 app.put('/api/study/starter-pack', wrap((req) => setStarterPack(req.body?.show)));
 app.post('/api/study/sheets/read', wrap((req) => readSheets(req.body || {})));
@@ -466,6 +467,7 @@ app.delete('/api/study/questions/:id', wrap((req) => {
   const q = getStudyQuestion(req.params.id as string);
   deleteStudyQuestion(req.params.id as string);
   forgetExtras(req.params.id as string, q);
+  deleteTeachingsOf(req.params.id as string);
   return { ok: true };
 }));
 app.post('/api/study/questions/:id/diagram', wrap((req) => drawDiagram(req.params.id as string, req.body || {})));
@@ -475,6 +477,17 @@ app.get('/api/study/pictures', wrap((req) => pictureStatus(req.query.since)));
 app.delete('/api/study/pictures', wrap(() => stopDrawingAhead()));
 app.post('/api/study/cards/write', wrap((req) => writeCards(req.body || {})));
 app.post('/api/study/cards/:id/review', wrap((req) => rateCard(req.params.id, req.body?.rating)));
+
+// ── Teach it ───────────────────────────────────────────────────────────
+app.post('/api/study/questions/:id/teach', wrap((req) => startTeaching(req.params.id as string)));
+app.get('/api/teach/:id', wrap((req) => getTeaching(req.params.id as string)));
+app.post('/api/teach/:id/answer', wrap((req) => answerTeaching(req.params.id as string, req.body || {})));
+app.post('/api/teach/:id/hint', wrap((req) => hintTeaching(req.params.id as string)));
+app.post('/api/teach/:id/final', wrap((req) => finalTeaching(req.params.id as string)));
+app.post('/api/teach/:id/stop', wrap((req) => stopTeaching(req.params.id as string)));
+app.post('/api/teach/:id/pause', wrap((req) => pauseTeaching(req.params.id as string, req.body?.draft)));
+app.post('/api/teach/:id/resume', wrap((req) => resumeTeaching(req.params.id as string)));
+app.post('/api/teach/:id/transcribe', express.raw({ type: 'audio/wav', limit: '60mb' }), wrap((req) => transcribeTeaching(req.params.id as string, req.body as Buffer)));
 
 // ── Backup ─────────────────────────────────────────────────────────────
 app.get('/api/export', (_req, res) => {

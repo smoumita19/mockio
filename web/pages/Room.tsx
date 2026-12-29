@@ -10,7 +10,7 @@ import { activeMs, LANGUAGE_LABELS, roleLabel, ROUND_LABELS, roundLabel } from '
 import CodeEditor from '../components/CodeEditor';
 import { DesignSections, SketchPad } from '../components/DesignPad';
 
-function fmt(sec: number) {
+export function fmt(sec: number) {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${String(s).padStart(2, '0')}`;
@@ -460,7 +460,7 @@ export default function Room({ id }: { id: string }) {
   );
 }
 
-function Message({ t, onReplay }: { t: Turn; onReplay: () => void }) {
+export function Message({ t, onReplay }: { t: Turn; onReplay: () => void }) {
   const who =
     t.who === 'candidate' ? 'You' : t.who === 'coach' ? 'Coach' : t.who === 'system' ? '' : t.persona || 'Interviewer';
   return (

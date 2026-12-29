@@ -433,6 +433,92 @@ async function visualChecks() {
   ok(!(await call('GET', '/api/study')).cards[`${mine.id}~q`], 'deleting a question deletes its card reviews');
 }
 
+/** Teaching a question to the AI learner: hidden points, mistakes, help, results. */
+async function teachChecks() {
+  const start = (id: string) => call('POST', `/api/study/questions/${id}/teach`);
+  const hub = () => call('GET', '/api/study');
+  ok((await statusOf('POST', '/api/study/questions/transactional-internals/teach')) === 400, 'without an AI provider, teaching does not start');
+  let next: any = {};
+  const ai = await fakeAi((p) => {
+    if (/List the KEY POINTS/.test(p)) return { points: ['MAIN-IDEA a proxy starts it', 'SECOND-IDEA it commits'], followUps: [{ question: 'Written follow-up?', answer: 'Yes.', label: 'FOLLOW-A' }, { question: 'Another one?', answer: 'No.', label: 'FOLLOW-B' }], answer: 'An answer the AI wrote.' };
+    if (/They are stuck/.test(p)) return { text: 'Think about who stands in front of the bean.' };
+    if (/THEIR ANSWER/.test(p)) return { good: 'Clear start.', improve: 'Add rollback.' };
+    return next;
+  });
+  const send = (id: string, reply: any, text = 'my explanation') => { next = { covered: [], wrong: null, reply: 'And why is that?', ...reply }; return call('POST', `/api/teach/${id}/answer`, { text, durationSec: 40, viaVoice: true }); };
+  const cover = (...ids: string[]) => ({ covered: ids.map((id) => ({ id, quote: 'my words' })) });
+  const wrong = { wrong: { said: 'it always rolls back', truth: 'Only on runtime exceptions.', pointId: 'p2' } };
+  try {
+    const q = (await hub()).questions.find((x: any) => x.id === 'transactional-internals');
+    let v = await start(q.id);
+    const id = v.teaching.id;
+    const all = v.teaching.points.map((p: any) => p.id);
+    ok(all.length === 2 + Math.min(3, q.followUps.length) && v.teaching.turns.at(-1).text.includes(q.question), 'the learner asks the question, with a point for each saved follow-up');
+    ok(!/MAIN-IDEA|SECOND-IDEA|FOLLOW-/.test(JSON.stringify(v)) && !v.teaching.reference, 'points that are not explained yet keep their names hidden');
+    ok((await start(q.id)).teaching.id === id, 'starting again continues the unfinished session');
+    v = await send(id, cover('p1', 'nope'));
+    ok(v.teaching.points[0].status === 'explained' && v.teaching.points[0].label.startsWith('MAIN-IDEA') && !/SECOND-IDEA/.test(JSON.stringify(v)), 'an explained point shows its name, the others stay hidden');
+    v = await send(id, { ...wrong, ...cover('p2'), reply: 'What about a checked exception?' });
+    ok(v.teaching.points[1].status === 'open' && v.teaching.turns.at(-1).text === 'What about a checked exception?' && !v.teaching.mistakes.length, 'after a mistake the learner asks about it, and the point is not counted');
+    await send(id, { fixed: false });
+    ok(/another angle/.test(ai.prompts.at(-1)!), 'on the first failed try it asks from another angle');
+    v = await send(id, { fixed: false });
+    ok(/now explain it/.test(ai.prompts.at(-1)!), 'on the second it explains');
+    v = await send(id, cover('p2'));
+    ok(v.teaching.points[1].status === 'helped', 'and the point then counts as explained with help');
+    v = await call('POST', `/api/teach/${id}/hint`);
+    ok(v.teaching.turns.at(-1).who === 'coach' && v.teaching.points[2].help === 1, '"I\'m stuck" gives a hint on the next open point');
+    await call('POST', `/api/teach/${id}/pause`, { draft: 'half a thought' });
+    ok((await call('GET', `/api/teach/${id}`)).teaching.pausedDraft === 'half a thought' && (await statusOf('POST', `/api/teach/${id}/answer`, { text: 'x' })) === 400, 'a paused session keeps the unsent words and takes no answers');
+    await call('POST', `/api/teach/${id}/resume`);
+    const turns = (await call('GET', `/api/teach/${id}`)).teaching.turns.length;
+    next = {};
+    ok((await statusOf('POST', `/api/teach/${id}/answer`, { text: 'x' })) === 400 && (await call('GET', `/api/teach/${id}`)).teaching.turns.length === turns, 'a failed AI reply saves nothing');
+    v = await send(id, cover(...all.slice(2)));
+    ok(v.teaching.phase === 'final' && /60 seconds/.test(v.teaching.turns.at(-1).text), 'once everything is explained the learner asks for the interview answer');
+    v = await send(id, {}, 'My closing answer.');
+    ok(v.teaching.status === 'completed' && v.teaching.result.verdict === 'partly' && v.teaching.result.answer === 'My closing answer.' && v.teaching.mistakes[0].truth && v.teaching.reference === q.answer, 'with help the result is "Partly", with the mistake and the saved answer shown');
+    const rel = (await hub()).questions.find((x: any) => x.id === v.related?.id);
+    ok(rel && rel.id !== q.id && rel.topic === q.topic, 'a related question of the same topic is offered');
+    let p = (await hub()).progress[q.id];
+    ok(p.attempts.length === 1 && p.attempts[0].via === 'teach' && p.attempts[0].sessionId === id && p.dueAt > Date.now(), 'the result sets the review date');
+
+    const other = 'optional-usage';
+    v = await start(other);
+    v = await send(v.teaching.id, cover(...v.teaching.points.map((x: any) => x.id)));
+    v = await send(v.teaching.id, {});
+    ok(v.teaching.result.verdict === 'right', 'everything without help is "Got it"');
+    v = await start(other);
+    await send(v.teaching.id, wrong);
+    v = await send(v.teaching.id, { fixed: true, ...cover(...v.teaching.points.map((x: any) => x.id)) });
+    v = await send(v.teaching.id, {});
+    ok(v.teaching.result.verdict === 'right' && v.teaching.mistakes[0].state === 'fixed', 'so is a mistake the user noticed and corrected');
+    v = await start('records');
+    ok((await statusOf('POST', `/api/teach/${v.teaching.id}/final`)) === 400, 'the closing answer needs some explaining first');
+    await send(v.teaching.id, cover('p2'));
+    await call('POST', `/api/teach/${v.teaching.id}/final`);
+    v = await send(v.teaching.id, {});
+    ok(v.teaching.result.verdict === 'wrong', 'without the main idea it is "Missed it"');
+
+    const before = JSON.stringify((await hub()).progress.records);
+    v = await start('records');
+    await send(v.teaching.id, cover('p1'));
+    v = await call('POST', `/api/teach/${v.teaching.id}/stop`);
+    ok(v.teaching.stopped && !v.teaching.result && JSON.stringify((await hub()).progress.records) === before, 'stopping early keeps the session and leaves the review date alone');
+
+    const mine = await call('POST', '/api/study/questions', { technology: 'Visual', topic: 'Teach', question: 'What does a sidecar container do?', answer: 'It runs next to the app.' });
+    v = await start(mine.id);
+    ok(v.teaching.aiFollowUps && v.teaching.points.length === 4 && /AI wrote them/.test(v.teaching.turns[0].text), 'without saved follow-ups the AI writes them, and says so');
+    await call('DELETE', `/api/study/questions/${mine.id}`);
+    ok(!(await hub()).teachings.some((t: any) => t.studyId === mine.id), 'deleting a question deletes its teaching sessions');
+    const choice = await call('POST', '/api/study/questions', { technology: 'Visual', topic: 'Teach', type: 'choice', question: 'Which keyword stops a class being extended?', answer: 'final', choices: ['final', 'static'], correct: 0 });
+    ok((await statusOf('POST', `/api/study/questions/${choice.id}/teach`)) === 400, 'multiple-choice questions are not taught');
+    await call('DELETE', `/api/study/questions/${choice.id}`);
+  } finally {
+    await ai.close();
+  }
+}
+
 async function studyChecks() {
   const file = loadStudyFiles();
   ok(!file.problems.length && file.questions.length > 100, `${file.questions.length} built-in questions load with no problems${file.problems.length ? ': ' + file.problems.join(' | ') : ''}`);
@@ -1270,6 +1356,10 @@ async function main() {
   // 23a. Diagrams and flip cards.
   console.log('\n23a. Study Hub diagrams and flip cards (local fake AI, no cost)');
   await visualChecks();
+
+  // 23c. Teach it.
+  console.log('\n23c. Teaching a question to the AI learner (local fake AI, no cost)');
+  await teachChecks();
 
   // 23b. Study Hub import from spreadsheets and Google Sheets, and questions written by hand.
   console.log('\n23b. Study Hub spreadsheet import (local stand-in for Google Sheets)');

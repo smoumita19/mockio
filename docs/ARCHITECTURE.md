@@ -64,6 +64,7 @@ Nothing leaves the machine unless you turn on web search for fresh questions, ch
 | `server/engine/roles.ts` | Custom role cleaning, which bank questions fit a role, and the job and level instructions for prompts. |
 | `server/notesPdf.ts` | Notes and chat as PDF downloads. |
 | `server/engine/studyExtras.ts` | Study Hub diagrams and AI-written flip cards, kept once made, and the review schedule of flip cards. |
+| `server/engine/teach.ts` | "Teach it": the user explains a Study Hub question to an AI learner. Key points, mistakes, hints and the result. |
 | `shared/studyCards.ts` | Flip cards from a question, the order of a round, and the Anki export. Shared so both sides agree on card ids. |
 | `shared/studySearch.ts` | Study Hub search and filters, run in the browser. |
 | `shared/markdown.ts` | Parses the Markdown subset used in chat answers, for the page and the PDF. |
@@ -352,6 +353,7 @@ The browser measures timing and pitch itself, because Whisper's word timings wer
 | `studyprogress` | Per question: confidence, bookmark, attempts, passes and due date | `study.ts` |
 | `studyextras` | Per question: the AI's diagram and flip cards. Never changes the question itself | `studyExtras.ts` |
 | `studycards` | Per flip card: box, due date, reviews and lapses | `studyExtras.ts` |
+| `teachings` | Per teaching session: key points, mistakes, conversation and result | `teach.ts` |
 | `problems` | AI-generated coding problems with their test spec and validated languages | `generate.ts` |
 
 Every other module goes through the store's `get`, `put`, `all` and `remove` functions. Moving to SQLite or Postgres would mean replacing `store.ts`, plus a one-time import of `db.json`.
@@ -423,6 +425,12 @@ These are for people who learn by seeing. Both live in `studyextras`, beside the
 
 - **Pictures.** `drawDiagram` asks the AI for an SVG picture of the thing itself (not a flowchart), with a fixed palette, three numbered markers and three matching notes, only when the user clicks **Draw a picture** (or **Draw pictures** for a list), and keeps it (`format: 'svg'`). `checkSvg` allows only drawing elements (no `style`, `script`, `foreignObject`, `image` or links), checks that tags nest, escapes a bare `&` or `<`, and refuses outside URLs and event attributes; a refused picture is asked for once more. The browser shows it as an `<img>` with a data URL, so it can run no script and load nothing; if the image fails, it asks once for a new one. Calls for the same question are shared, and at most three run at once. `drawAhead` keeps an in-memory queue of questions to draw in the background, at most two at a time, so the question on screen always has a free slot; the **Draw pictures** button queues the whole list. `GET /api/study/pictures?since=` reports progress and the pictures finished since then. Early Mermaid diagrams (no `format`) are not shown; the button draws a picture in their place. A question's own `diagram` (from a sheet's Diagram column or the editor) is shown instead: Mermaid (loaded on first use with `securityLevel: 'strict'`), an image link, or text drawn with characters.
 - **Flip cards.** `cardsFor` (shared) makes cards from a question: `<id>~q` for the question and `<id>~f<n>` for each follow-up. When the AI has written cards (`writeCards`, six questions per call, only from questions with an answer), they replace those as `<id>~a<n>`. Writing new ones deletes the reviews of the old ones. `rateCard` maps Anki's buttons onto the shared schedule: Again sends a card back ten minutes later, Hard waits half the current interval, Good moves one box and Easy two. Card reviews do not change the question's own confidence, which comes from recall, ratings and interviews.
+
+### Teach it
+
+`startTeaching` asks the AI once for 3 to 5 key points from the saved answer (the first is the main idea) and one per follow-up, up to three. Missing answers and follow-ups are written by the AI and labelled. Each reply is one more call: the AI says which open points were explained, whether something was wrong, and what the learner says next. The rules live in `teach.ts`, not in the prompt: a mistake is explained after two failed tries, a point that needed a hint or an explanation counts as `helped`, and when nothing is open the learner asks for a 60-second answer. The result is `right` if every point was explained without help and every mistake was corrected by the user, `wrong` if the main idea is missing, and `partly` otherwise. It is recorded as an attempt with `via: 'teach'`. Stopping early records nothing.
+
+`view` removes the names of open points, the reference and the mistakes until the session is over. A turn is saved only after the AI has replied, so a failed request loses nothing. Teachings are not `sessions`, so they stay out of trends and interview scores. Recordings are only made for local Whisper, and are deleted after transcription.
 
 An interview on the Study Hub is a `PracticeSource` of kind `study`. Its questions are asked as written, so starting one needs no AI. They use the rubric skill `study-knowledge` with the question's own keywords.
 
