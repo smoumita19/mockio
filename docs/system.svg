@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 670" width="880" height="670" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 692" width="880" height="692" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0 L10 5 L0 10 z" fill="#4a4866"/>
     </marker>
   </defs>
-  <rect width="880" height="670" rx="16" fill="#fbfaff"/>
+  <rect width="880" height="692" rx="16" fill="#fbfaff"/>
 
   <!-- Browser -->
   <rect x="12" y="12" width="856" height="118" rx="12" fill="#ece9ff" stroke="#5b4bdb" stroke-width="1.5"/>
@@ -87,11 +87,12 @@
   </g>
 
   <!-- Internet -->
-  <rect x="12" y="566" width="856" height="92" rx="12" fill="#fdf0d6" stroke="#8f5d00" stroke-width="1.5" stroke-dasharray="7 5"/>
+  <rect x="12" y="566" width="856" height="114" rx="12" fill="#fdf0d6" stroke="#8f5d00" stroke-width="1.5" stroke-dasharray="7 5"/>
   <text x="28" y="590" font-size="13" font-weight="700" fill="#8f5d00" letter-spacing="0.06em">INTERNET · ONLY IF YOU TURN IT ON</text>
   <g font-size="14" fill="#1b1a2e">
     <text x="28" y="618"><tspan font-weight="650">Web search</tspan> for fresh interview questions</text>
     <text x="28" y="640"><tspan font-weight="650">An API provider</tspan> in place of the CLI: Anthropic, Gemini or any OpenAI-compatible service</text>
+    <text x="28" y="662"><tspan font-weight="650">Natural voice</tspan> (Gemini Live) reads the interviewer's lines: straight from the browser, text only, never your microphone</text>
   </g>
   <line x1="270" y1="528" x2="270" y2="564" stroke="#8f5d00" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a)"/>
 

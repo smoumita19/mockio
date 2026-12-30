@@ -27,7 +27,7 @@ This document explains how those pieces fit together and where to make changes. 
 
 ![The system in four layers: the browser, the server, your machine and, only if you turn it on, the internet](system.svg)
 
-1. The page talks only to the JSON API. No page calls an AI or a tool directly.
+1. The page talks to the JSON API and does not call an AI or a tool directly. The one exception is the optional natural voice, which the page plays straight from Google.
 2. The engine holds all the logic and makes every AI call.
 3. The AI runs through the local Claude Code CLI by default.
 4. All data is one JSON file, plus the recordings.
@@ -71,8 +71,10 @@ Nothing leaves the machine unless you turn on web search for fresh questions, ch
 | `server/excel.ts` | Builds the folder workbook and merges duplicate terms. |
 | `server/codeRunner.ts` | Runs Java, Python and JavaScript solutions against a problem's tests. |
 | `server/whisper.ts` | Finds the local whisper.cpp build and transcribes recordings. |
+| `server/voice.ts` | The natural voice: finds the Gemini key (settings, environment or Mac Keychain) and gets a single-use token for the page. |
+| `shared/voice.ts` | The choice of natural voices, what is read aloud, and the check that the voice keeps to its line. |
 | `server/content/` | Seeded data: `questions.ts` and `questionsByRole.ts` (bank and customer briefs), `skills.ts` (rubric taxonomy), `coding.ts` and `codingByRole.ts` (problems and tests), `profiles.ts` (interview styles), `stories.ts` (starter stories), `study/` (Study Hub questions as Markdown) and `studyFiles.ts` (reads them). |
-| `web/` | React UI built with Vite. `pages/` has one file per screen; `components/` has the code editor, design pad and trend charts; `api.ts` is the typed API client. |
+| `web/` | React UI built with Vite. `pages/` has one file per screen; `components/` has the code editor, design pad and trend charts; `api.ts` is the typed API client; `speech.ts` and `liveVoice.ts` handle speech; `appState.ts` holds the shared state, apart from `main.tsx` so that a hot update cannot start the app twice. |
 | `scripts/e2e-api.ts` | End-to-end API test that starts the real server against a throwaway data folder. |
 | `scripts/e2e-sheets.ts` | Its spreadsheet import checks: builds workbooks in memory and stands in for Google Sheets. |
 | `scripts/check-study-sources.ts` | Checks that every Study Hub source opens and contains the statements it is cited for. |
@@ -118,6 +120,8 @@ stateDiagram-v2
 
 - **Mock:** after each answer, Claude decides whether to ask one follow-up or move on. Priorities: an unsupported claim, then an unexplained trade-off, then an uncovered rubric point. Feedback comes only at the end.
 - **Coaching:** after each answer the coach writes a short note. A hint ladder goes nudge → pattern or focus area → strategy or structure → full explanation. The explanation is held back until the candidate has retried. All help is recorded and shown in the feedback. **Pause** stops the clock and is saved with the session (`pausedAt`, `pausedMs`), so it survives a reload; answers and hints wait until Resume, and paused time is left out of the feedback. Mock rounds cannot be paused.
+
+**Wording.** Lines said to the candidate get the `SPOKEN` instruction (contractions, short sentences, a brief neutral reaction, no verdict); grading does not. When the AI moves on, it may return a short bridge that goes before the next question. Without one, a set phrase from `MOVE_ON` is used.
 
 ### Grading
 

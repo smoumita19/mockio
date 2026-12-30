@@ -4,6 +4,7 @@ Everything the [README](../README.md) leaves out.
 
 - [AI provider](#ai-provider)
 - [Fresh questions (web search, company, JD)](#fresh-questions-web-search-company-jd)
+- [Mock and coaching modes](#mock-and-coaching-modes)
 - [Interview styles](#interview-styles)
 - [Coding in Java, Python or JavaScript](#coding-in-java-python-or-javascript)
 - [Study Hub](#study-hub)
@@ -91,6 +92,15 @@ Tick **Fresh questions** when starting a session and Claude first searches the w
 - Customer-simulation rounds still use the built-in briefs.
 
 **Build a loop from this JD** (under *Target interview*) plans the rounds the company most likely runs, the skills to focus on and an interview style.
+
+## Mock and coaching modes
+
+- **Mock** works like a real interview: follow-up questions, no hints, no pausing, and feedback only at the end.
+- **Coaching** gives a short note after each answer, and up to four hints per question when you ask for them. The feedback says what help you used.
+
+**Pause** is next to the timer, in coaching only. It stops the timer, the recording and the reading aloud, and locks the answer box and hints until you press **Resume**. The question, code editor and notes stay open. The pause and the text of your unsent answer are saved, so you can reload or come back another day, but a voice recording you have not submitted is lost if you reload. Paused time does not count in the feedback.
+
+In both modes the interviewer talks like a person: a greeting, a short reaction to what you said, and a line that leads into the next question. In mock mode the reactions are neutral and do not tell you how you did. The reactions come from your AI provider; without one you get simple set phrases between questions.
 
 ## Interview styles
 
@@ -283,6 +293,7 @@ See [docs/ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit together, wit
 - `server/engine/sheets.ts`, `server/xlsx.ts`: spreadsheet import: reading Excel files, recognising each tab, preview and re-import
 - `server/content/profiles.ts`: interview styles
 - `server/engine/generate.ts`: web-searched / JD-tailored question generation, coding-problem validation, loop-from-JD
+- `server/voice.ts`, `shared/voice.ts`, `web/liveVoice.ts`: the natural interviewer voice
 - `server/engine/trends.ts`: per-session scores, delivery metrics and skill hit rates over time
 - `server/engine/resume.ts`: resume reading and the background given to interviews
 - `server/engine/notes.ts`, `server/pdf.ts`: PDF notes and text recognition

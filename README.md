@@ -63,6 +63,7 @@ Mockio works without AI, but then it's reading from a script. For real follow-up
 |---|---|
 | 🎤 **Interviews** | Recruiter, coding, technical, system design, project and behavioral rounds. One at a time, or a full multi-round loop |
 | 🎚️ **Two modes** | Mock (no mercy until the end) or coaching (hints when you're stuck, and a pause button) |
+| 🔊 **A voice that sounds human** | Pick one of six natural voices with a free Gemini key (optional). No key? Your computer's own voice does the talking |
 | 🧑‍💻 **Five roles, plus yours** | Fresher, Java backend, SDE II, AI engineer, forward deployed engineer, or type in any job |
 | 📄 **Resume** | Interviews about your own work, and story drafts for "Tell me about a time…" |
 | 📖 **Study Hub** | Your own prep sheets from Excel, CSV or Google Sheets: Mockio works out each tab's layout, keeps your progress when you import again, and handles multiple-choice quizzes. Plus a starter pack of 149 questions on Java, Spring, SQL, microservices and Kafka. Test yourself, teach a question to an AI learner to see if you really understand it, track what you know, and be interviewed on them. A picture of every answer, and Anki-style flip cards you can export to Anki |
